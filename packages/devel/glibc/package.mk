@@ -13,19 +13,7 @@ PKG_DEPENDS_INIT="glibc"
 PKG_LONGDESC="The Glibc package contains the main C library."
 PKG_BUILD_FLAGS="+bfd"
 
-case "${LINUX}" in
-  amlogic-4.9)
-    OPT_ENABLE_KERNEL=4.9.0
-    ;;
-  amlogic-5.*)
-    OPT_ENABLE_KERNEL=5.15.0
-    ;;
-  *)
-    OPT_ENABLE_KERNEL=6.18.0
-    ;;
-esac
-
-if [ "${TARGET_ARCH}" = "arm" ] || [ "${TARGET_ARCH}" = "aarch64" ]; then
+if [ "${TARGET_ARCH}" = "arm" ]; then
   PKG_PATCH_DIRS="widevine-arm"
 fi
 
@@ -43,7 +31,7 @@ PKG_CONFIGURE_OPTS_TARGET="BASH_SHELL=/bin/sh \
                            --with-__thread \
                            --with-binutils=${BUILD}/toolchain/bin \
                            --with-headers=${SYSROOT_PREFIX}/usr/include \
-                           --enable-kernel=${OPT_ENABLE_KERNEL} \
+                           --enable-kernel=6.18.0 \
                            --without-cvs \
                            --without-gd \
                            --disable-build-nscd \
