@@ -160,3 +160,5 @@ src/libbluray/bluray.c:bd->s_pos_seek = back ? (uint64_t)st->clip->title_pkt * 1
 src/libbluray/bluray.c:int64_t bd_seek_packet(BLURAY *bd, uint64_t pos):1
 src/libbluray/bluray.c:clip_pkt = clip->start_pkt + (pkt - clip->title_pkt);:1
 src/libbluray/bluray.h:#define BD_HAVE_SEEK_PACKET 1:1
+# 51 (upstream matthane 03) wiped packet is padding, not a PES start
+src/libbluray/decoders/m2ts_filter.c:p[4 + 1] = 0x1f;:1
