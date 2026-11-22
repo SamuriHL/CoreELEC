@@ -235,3 +235,11 @@ drivers/drm/meson_vpu.c:	meson_hdmitx_dv_sample();:1
 drivers/media/enhancement/amvecm/amcsc.c:module_param(knob_force_process, uint, 0664);:1
 drivers/media/enhancement/amvecm/amcsc.c:if (knob_force_process && vd_path == VD1_PATH) {:1
 drivers/media/enhancement/amvecm/amcsc.c:} else if (osd_pq_now != forced_osd_pq) {:1
+
+# --- 0031: chroma siting by the stream's chroma location + co-sited 4:2:2 ---
+# (design: Silverbak) VD1 AFBC + MIF vertical formatter follow vfmt_chroma_loc;
+# hdmitx20 4:2:2 takes the even pixel instead of the pair average
+drivers/media/video_sink/video_hw.c:static bool vfmt_vert_cosited(u32 type):1
+drivers/media/video_sink/video_hw.c:else if (vfmt_vert_cosited(type)):2
+drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c:static void hdmitx_apply_422_dnsmp(void):1
+drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c:		hdmitx_apply_422_dnsmp();:2
