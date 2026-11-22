@@ -1,0 +1,38 @@
+From 9d04ab7bdb9de500fc96bec39fcc511b25462ef1 Mon Sep 17 00:00:00 2001
+From: matthane <matthan.evans@icloud.com>
+Date: Tue, 3 Nov 2026 09:31:35 -0600
+Subject: [PATCH] bluray: raise the end of a playlist again after a seek
+
+The library notes a reached playlist end and never clears it on a
+seek. A seek back after the end was read raises the BD-J end at once,
+ahead of the new pass. A seek back after the end was delivered never
+raises it again, and an application waiting for it hangs.
+
+[samurihl: ce-canary libbluray-12. bluray.h hunk re-anchored after
+ bd_set_scr() past our libbluray-13 block; content unchanged.]
+---
+
+diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
+--- a/src/libbluray/bluray.c
++++ b/src/libbluray/bluray.c
+@@ -2077,6 +2077,7 @@
+ 
+         /* update title position */
+         bd->s_pos = (uint64_t)title_pkt * 192;
++        bd->end_of_playlist = 0;
+ 
+         /* Update PSR_TIME: at the target, not the packet the EL recovery
+          * (patch 04) reads from, which at a clip start has no time */
+diff --git a/src/libbluray/bluray.h b/src/libbluray/bluray.h
+--- a/src/libbluray/bluray.h
++++ b/src/libbluray/bluray.h
+@@ -1163,6 +1163,9 @@
+  */
+ BD_PUBLIC void bd_set_scr(BLURAY *bd, int64_t pts);
+ 
++/* a seek raises the end of the playlist again */
++#define BD_SEEK_REARMS_PLAYLIST_END 1
++
+ /*
+  * BD-J presentation timing.
+  *
