@@ -31,6 +31,13 @@ times come out in display order for any cadence, soft telecine
 included (Dreamgirls, 2:3 at 29.97). There an interlaced picture also
 went out as two field frames, each with a frame's place in the player's
 timeline: one frame per picture now, the deinterlacer takes the fields.
+
+A stream that opens on one decoded anchor and then skips only (the
+black opening of Dreamgirls) has B pictures after the skips. The
+firmware leaves a B undecoded until two anchors are decoded, and its
+buffer used to be dropped because refs[0] was empty. With the skips in
+refs[] it was shown: six frames of an unwritten (green) buffer. Both
+anchors are the first one then, so that one is shown in its place.
 ---
 --- a/drivers/frame_provider/decoder/vc1/vvc1.c
 +++ b/drivers/frame_provider/decoder/vc1/vvc1.c
@@ -51,7 +58,7 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  };
  
  struct vdec_vc1_hw_s {
-@@ -267,6 +270,14 @@
+@@ -267,6 +270,16 @@
  	s32 buf_use[DECODE_BUFFER_NUM_MAX];
  	u32 decoding_index;
  	struct pic_info_t pics[DECODE_BUFFER_NUM_MAX];
@@ -59,6 +66,8 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
 +	struct pic_info_t ref_pic[2];
 +	/* skipped pictures reported before the picture decoded ahead of them */
 +	u32 skip_pending;
++	/* anchors decoded since the start (skips not counted) */
++	u32 anchors_decoded;
 +	/* the time of the picture shown last */
 +	bool last_show_valid;
 +	u32 last_show_pts;
@@ -66,7 +75,7 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  	u32 interlace_flag;
  	u32 new_type;
  	u32 canvas_mode;
-@@ -447,28 +458,61 @@
+@@ -447,28 +460,63 @@
  	return 0;
  }
  
@@ -78,6 +87,8 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
 +	struct pic_info_t *show = NULL;
 +
 +	hw->ref_use[pic->index]++;
++	if (!pic->skipped)
++		hw->anchors_decoded++;
  	if (hw->refs[1] == -1) {
 -		hw->refs[1] = index;
  		/*
@@ -137,7 +148,7 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  }
  
  static int find_free_buffer(struct vdec_vc1_hw_s *hw)
-@@ -530,6 +574,20 @@
+@@ -530,6 +578,20 @@
  	vc1_print(0, VC1_DEBUG_DETAIL, "%s: buffer_info 0x%x, index %d, picture_type %d\n",
  					__func__, reg, buffer_index, picture_type);
  
@@ -158,7 +169,7 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  	if (hw->interlace_flag) { /* interlace */
  		vc1_print(0, VC1_DEBUG_DETAIL, "%s: interlace reg 0x%x\n", __func__, reg);
  		hw->throw_pb_flag = 0;
-@@ -633,6 +691,13 @@
+@@ -633,6 +695,13 @@
  			vf->type |= VIDTYPE_FORCE_SIGN_IP_JOINT;
  		}
  
@@ -172,7 +183,7 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  		decoder_do_frame_check(vdec, vf);
  		if (without_display_mode) {
  			vvc1_vf_put(vf, vdec);
-@@ -645,6 +710,8 @@
+@@ -645,6 +714,8 @@
  				VFRAME_EVENT_PROVIDER_VFRAME_READY,
  				NULL);
  		}
@@ -181,7 +192,7 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  
  		if (kfifo_get(&newframe_q, &vf) == 0) {
  			pr_info
-@@ -862,6 +929,29 @@
+@@ -862,6 +933,29 @@
  	return false;
  }
  
@@ -211,7 +222,7 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  static irqreturn_t vvc1_isr_thread_handler(int irq, void *dev_id)
  {
  	struct vdec_vc1_hw_s *hw = &vc1_hw;
-@@ -911,6 +1001,7 @@
+@@ -911,6 +1005,7 @@
  		return IRQ_HANDLED;
  	} else if (status_reg == DECODE_STATUS_PIC_SKIPPED) {//PIC Skipped
  		vc1_print(0, VC1_DEBUG_DETAIL, "%s: PIC_SKIPPED picture_type invalid\n", __func__);
@@ -219,7 +230,7 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  		WRITE_VREG(DECODE_STATUS, 0);
  		return IRQ_HANDLED;
  	} else if (status_reg == DECODE_STATUS_BUF_INVALID) {
-@@ -985,6 +1076,7 @@
+@@ -985,6 +1080,7 @@
  		hw->pics[hw->decoding_index].index = hw->decoding_index;
  		//hw->pics[hw->decoding_index].decode_pic_count = decode_pic_count;
  		hw->pics[hw->decoding_index].picture_type = picture_type;
@@ -227,11 +238,12 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  		vc1_print(0, VC1_DEBUG_DETAIL, "%s: get buffer_index %d, decoding_index %d, buffer_info 0x%x, index %d, picture_type %d\n",
  					__func__, buffer_index, hw->decoding_index,
  					hw->pics[hw->decoding_index].buffer_info,
-@@ -1080,9 +1172,12 @@
+@@ -1080,9 +1176,13 @@
  				vc1_print(0, VC1_DEBUG_DETAIL,"%s: index %d, buf_use %d, buffer_index %d\n",
  					__func__, hw->decoding_index, hw->buf_use[hw->decoding_index], buffer_index);
  			} else {
 +				struct pic_info_t *show = NULL;
++				struct pic_info_t repeat;
 +
  				if ((picture_type == I_PICTURE) ||
  					(picture_type == P_PICTURE)) {
@@ -241,10 +253,29 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  				} else {
  					/* drop b frame before reference pic ready */
  					if (hw->refs[0] == -1) {
-@@ -1091,17 +1186,32 @@
+@@ -1091,17 +1191,51 @@
  						hw->buf_use[hw->decoding_index]--;
  						vc1_print(0, VC1_DEBUG_DETAIL,"%s: decoding_index %d, buf_use %d\n",
  							__func__, hw->decoding_index, hw->buf_use[hw->decoding_index]);
++					} else if (decode_order &&
++						hw->anchors_decoded < 2) {
++						/*
++						 * The firmware leaves a B undecoded until
++						 * two anchors are decoded. Both anchors are
++						 * the first one then: show it in its place.
++						 */
++						repeat = hw->ref_pic[1];
++						repeat.picture_type = B_PICTURE;
++						repeat.skipped = false;
++						repeat.pts_valid =
++							hw->pics[hw->decoding_index].pts_valid;
++						repeat.pts = hw->pics[hw->decoding_index].pts;
++						repeat.pts64 =
++							hw->pics[hw->decoding_index].pts64;
++						WRITE_VREG(VC1_BUFFERIN,
++							~(1 << hw->decoding_index));
++						hw->buf_use[hw->decoding_index]--;
++						show = &repeat;
 +					} else if (buffer_index < hw->vf_buf_num_used) {
 +						show = &hw->pics[buffer_index];
  					}
@@ -277,7 +308,7 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  			frame_dur = vvc1_amstream_dec_info.rate;
  			frame_width = vvc1_amstream_dec_info.width;
  			frame_height = vvc1_amstream_dec_info.height;
-@@ -1189,7 +1299,9 @@
+@@ -1189,7 +1323,9 @@
  
  			if (--hw->vfbuf_use[vf->index] == 0) {
  				WRITE_VREG(VC1_BUFFERIN, ~(1 << vf->index));
@@ -288,7 +319,7 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  			}
  
  			memcpy(decoder_bmmu_box_get_virt_addr(mm_blk_handle, buffer_index),
-@@ -1598,6 +1710,7 @@
+@@ -1598,6 +1734,7 @@
  	vvc1_ratio = (vvc1_amstream_dec_info.ratio >> DISP_RATIO_ASPECT_RATIO_BIT);
  
  	avi_flag = (unsigned long) vvc1_amstream_dec_info.param & 0x01;
@@ -296,16 +327,17 @@ timeline: one frame per picture now, the deinterlacer takes the fields.
  
  	unstable_pts = (((unsigned long) vvc1_amstream_dec_info.param & 0x40) >> 6);
  	if (unstable_pts_debug == 1) {
-@@ -1622,6 +1735,8 @@
+@@ -1622,6 +1759,9 @@
  	if (!is_reset) {
  		hw->refs[0] = -1;
  		hw->refs[1] = -1;
 +		hw->last_show_valid = false;
 +		hw->skip_pending = 0;
++		hw->anchors_decoded = 0;
  		hw->throw_pb_flag = 1;
  		hw->vf_buf_num_used = DECODE_BUFFER_NUM_MAX;
  		hw->frame_width = 0;
-@@ -1723,7 +1838,8 @@
+@@ -1723,7 +1863,8 @@
  		if (kfifo_get(&recycle_q, &vf)) {
  			if ((vf->index < hw->vf_buf_num_used) &&
  			 (--hw->vfbuf_use[vf->index] == 0)) {

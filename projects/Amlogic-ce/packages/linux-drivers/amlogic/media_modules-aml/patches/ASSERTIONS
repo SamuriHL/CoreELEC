@@ -35,3 +35,4 @@ drivers/frame_provider/decoder/vc1/vvc1.c:while (kfifo_len(&newframe_q) < 2 &&:1
 drivers/frame_provider/decoder/vc1/vvc1.c:			vf->duration = vvc1_amstream_dec_info.rate;:1
 drivers/frame_provider/decoder/vc1/vvc1.c:		if (decode_order):5
 drivers/frame_provider/decoder/vc1/vvc1.c:/* decode times: the first one now, a skip decodes a frame on */:1
+drivers/frame_provider/decoder/vc1/vvc1.c:hw->anchors_decoded < 2) {:1
