@@ -1,0 +1,101 @@
+From: SamuriHL <samurihl@gmail.com>
+Date: Sat, 28 Nov 2026 13:30:00 -0500
+Subject: [PATCH] seek: bd_seek_packet reads from the packet, not the entry point
+
+bd_seek snaps to the entry point at or before the position, the start
+of the GOP. A player that re-reads only for a new audio track (the
+picture plays on, the video and its enhancement layer drop what they
+already have) needs none of that GOP: on M3GAN 2.0 the snap went back
+7-12 MB, and the new track's first packet came 0.8 s (wired) to 1.2 s
+(WiFi) after the switch.
+
+bd_seek_packet seeks to the aligned unit holding the position and skips
+the DV EL recovery rewind (patch 04). Everything else is bd_seek's:
+PSR time, the seek event, marks, the PG reset. BD_HAVE_SEEK_PACKET tells
+a caller it is there.
+
+---
+--- a/src/libbluray/bluray.c
++++ b/src/libbluray/bluray.c
+@@ -114,6 +114,9 @@
+ 
+     BD_MUTEX          mutex;  /* protect API function access to internal data */
+ 
++    /* bd_seek_packet: the next _seek_stream reads from the packet, no EL recovery */
++    uint8_t           seek_exact;
++
+     /* current disc */
+     BD_DISC          *disc;
+     BLURAY_DISC_INFO  disc_info;
+@@ -1075,7 +1078,7 @@
+     st->clip_block_pos = (st->clip_pos / 6144) * 6144;
+ 
+     if (st == &bd->st0) {
+-        _init_el_recover(st, clip_pkt);
++        _init_el_recover(st, bd->seek_exact ? 0 : clip_pkt);
+     }
+ 
+     if (file_seek(st->fp, st->clip_block_pos, SEEK_SET) < 0) {
+@@ -2370,6 +2373,38 @@
+     }
+ 
+     bd_mutex_unlock(&bd->mutex);
++
++    return bd->s_pos;
++}
++
++int64_t bd_seek_packet(BLURAY *bd, uint64_t pos)
++{
++    uint32_t pkt, clip_pkt, out_pkt, out_time;
++    const NAV_CLIP *clip;
++
++    bd_mutex_lock(&bd->mutex);
++
++    if (bd->title &&
++        pos < (uint64_t)bd->title->packets * 192) {
++
++        pkt = SPN(pos);
++
++        _change_angle(bd);
++
++        clip = nav_packet_search(bd->title, pkt, &clip_pkt, &out_pkt, &out_time);
++        if (clip && pkt >= clip->title_pkt &&
++            pkt - clip->title_pkt < clip->end_pkt - clip->start_pkt) {
++            /* the packet itself, not the entry point before it */
++            clip_pkt = clip->start_pkt + (pkt - clip->title_pkt);
++            out_pkt  = pkt;
++        }
++
++        bd->seek_exact = 1;
++        _seek_internal(bd, clip, out_pkt, clip_pkt);
++        bd->seek_exact = 0;
++    }
++
++    bd_mutex_unlock(&bd->mutex);
+ 
+     return bd->s_pos;
+ }
+--- a/src/libbluray/bluray.h
++++ b/src/libbluray/bluray.h
+@@ -582,6 +582,21 @@
+ 
+ /**
+  *
++ *  Seek to pos in currently selected title, at the aligned unit holding it
++ *  rather than the entry point before it, and without the DV EL recovery.
++ *
++ *  The read starts mid-GOP: for a reader that drops what it already has
++ *  (re-reading for a new audio track while the video plays on).
++ *
++ * @param bd  BLURAY object
++ * @param pos position to seek to
++ * @return current seek position
++ */
++BD_PUBLIC int64_t bd_seek_packet(BLURAY *bd, uint64_t pos);
++#define BD_HAVE_SEEK_PACKET 1
++
++/**
++ *
+  *  Seek to specific time in 90Khz ticks.
+  *
+  *  May fail if UO mask bit BLURAY_UO_TIME_SEARCH_MASK is set.
