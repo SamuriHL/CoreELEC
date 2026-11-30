@@ -22,7 +22,7 @@ src/libbluray/bdnav/clpi_parse.c:spn = (entry->coarse[ii].spn_ep & ~0x1FFFF) + e
 src/libbluray/bdj/bdj.c:BD_DEBUG(DBG_BDJ, "searching for "BDJ_JARFILE" ...\n");:1
 # 04 DV EL windowed seek recovery
 src/libbluray/bluray.c:el_recover_end_pkt:8
-src/libbluray/bluray.c:_init_el_recover(st, clip_pkt);:1
+src/libbluray/bluray.c:_init_el_recover(st, bd->seek_exact ? 0 : clip_pkt);:1
 src/libbluray/bluray.c:_init_el_recover(st, st->clip->start_pkt);:1
 src/libbluray/bluray.c:_clip_dv_el_pid(st->clip));:1
 src/libbluray/decoders/m2ts_filter.c:if (el_pid > HDMV_PID_VIDEO + num_video - 1 && el_pid < HDMV_PID_AUDIO_FIRST) {:1
@@ -156,3 +156,7 @@ src/libbluray/bluray.c:SPN(_s_pos_presented(bd)):2
 src/libbluray/bluray.c:static void _s_pos_at_clip_start(BLURAY *bd, BD_STREAM *st):1
 src/libbluray/bluray.c:_s_pos_at_clip_start(bd, st);:2
 src/libbluray/bluray.c:bd->s_pos_seek = back ? (uint64_t)st->clip->title_pkt * 192 : 0;:1
+# 24 bd_seek_packet: from the packet, no EL recovery rewind
+src/libbluray/bluray.c:int64_t bd_seek_packet(BLURAY *bd, uint64_t pos):1
+src/libbluray/bluray.c:clip_pkt = clip->start_pkt + (pkt - clip->title_pkt);:1
+src/libbluray/bluray.h:#define BD_HAVE_SEEK_PACKET 1:1
