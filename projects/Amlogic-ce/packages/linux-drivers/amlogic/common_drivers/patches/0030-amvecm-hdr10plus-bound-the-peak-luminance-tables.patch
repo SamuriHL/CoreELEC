@@ -1,0 +1,83 @@
+From: SamuriHL <samurihl@msn.com>
+Subject: amvecm: hdr10plus: bound the actual peak luminance tables
+
+The SEI parser reads 5-bit row and column counts for the targeted system
+display and mastering display actual peak luminance tables, up to 31 x 31,
+into 25 x 25 arrays, so malformed HDR10+ metadata wrote past them. ST
+2094-40 allows 25; read past the excess entries so the rest of the message
+stays aligned, store only what fits, and keep the stored counts within the
+arrays for every later reader. Found in a review of pannal's tree
+(b3de64c844); this is the bounds part only.
+
+--- a/drivers/media/enhancement/amvecm/hdr/am_hdr10_plus.c
++++ b/drivers/media/enhancement/amvecm/hdr/am_hdr10_plus.c
+@@ -48,6 +48,9 @@
+ 
+ #define HDR10_PLUS_VERSION  "hdr10_plus v1_20181024"
+ 
++/* ST 2094-40 allows 25 rows and columns, the syntax 31: the excess is read past, not stored */
++#define PK_LUMI_DIM 25
++
+ struct hdr_plus_bits_s sei_md_bits = {
+ 	.len_itu_t_t35_country_code = 8,
+ 	.len_itu_t_t35_terminal_provider_code = 16,
+@@ -287,7 +290,7 @@
+ 			&value, size,
+ 		sei_md_bits.len_num_rows_tgt_sys_disp_act_pk_lumi);
+ 		hdr_plus_sei.num_rows_tgt_sys_disp_act_pk_lumi =
+-			(u16)value;
++			(u16)min_t(u32, value, PK_LUMI_DIM);
+ 		totbitoffset +=
+ 		sei_md_bits.len_num_rows_tgt_sys_disp_act_pk_lumi;
+ 
+@@ -297,7 +300,7 @@
+ 			&value, size,
+ 		sei_md_bits.len_num_cols_tgt_sys_disp_act_pk_lumi);
+ 		hdr_plus_sei.num_cols_tgt_sys_disp_act_pk_lumi =
+-			(u16)value;
++			(u16)min_t(u32, value, PK_LUMI_DIM);
+ 		totbitoffset +=
+ 		sei_md_bits.len_num_cols_tgt_sys_disp_act_pk_lumi;
+ 
+@@ -308,8 +311,9 @@
+ 				getbits(metadata, totbitoffset,
+ 					&value, size,
+ 				sei_md_bits.len_tgt_sys_disp_act_pk_lumi);
+-				hdr_plus_sei.tgt_sys_disp_act_pk_lumi[i][j] =
+-					(u16)value;
++				if (i < PK_LUMI_DIM && j < PK_LUMI_DIM)
++					hdr_plus_sei.tgt_sys_disp_act_pk_lumi[i][j] =
++						(u16)value;
+ 				totbitoffset +=
+ 				sei_md_bits.len_tgt_sys_disp_act_pk_lumi;
+ 			}
+@@ -377,7 +381,7 @@
+ 			&value, size,
+ 		sei_md_bits.len_num_rows_mast_disp_act_pk_lumi);
+ 		hdr_plus_sei.num_rows_mast_disp_act_pk_lumi =
+-			(u16)value;
++			(u16)min_t(u32, value, PK_LUMI_DIM);
+ 		totbitoffset +=
+ 			sei_md_bits.len_num_rows_mast_disp_act_pk_lumi;
+ 
+@@ -387,7 +391,7 @@
+ 			&value, size,
+ 		sei_md_bits.len_num_cols_mast_disp_act_pk_lumi);
+ 		hdr_plus_sei.num_cols_mast_disp_act_pk_lumi =
+-			(u16)value;
++			(u16)min_t(u32, value, PK_LUMI_DIM);
+ 		totbitoffset +=
+ 		sei_md_bits.len_num_cols_mast_disp_act_pk_lumi;
+ 
+@@ -398,8 +402,9 @@
+ 				getbits(metadata, totbitoffset,
+ 					&value, size,
+ 				sei_md_bits.len_mast_disp_act_pk_lumi);
+-				hdr_plus_sei.mast_disp_act_pk_lumi[i][j] =
+-					(u16)value;
++				if (i < PK_LUMI_DIM && j < PK_LUMI_DIM)
++					hdr_plus_sei.mast_disp_act_pk_lumi[i][j] =
++						(u16)value;
+ 				totbitoffset +=
+ 					sei_md_bits.len_mast_disp_act_pk_lumi;
+ 			}
