@@ -9,7 +9,7 @@
  
  int get_resize_factor(struct fb_var_screeninfo vinfo, struct spng_ihdr ihdr, scale_t *scale)
  {
-@@ -258,7 +260,16 @@
+@@ -339,7 +341,19 @@
  
  	// restart loop with image 1, image 0 is the "full screen" image
  	if (files->current == files->count)
@@ -17,16 +17,19 @@
 +		if (!animation_loop)
 +		{
 +			// played once: leave the plain full screen image up and exit
-+			memcpy(fbp, out_full_image, screen_size);
++			for (y = 0; y < vinfo->yres; y++)
++				memcpy(animation_data->fbp + y * finfo->line_length,
++					animation_data->full_image + y * animation_data->full_image_width,
++					vinfo->xres * 4);
 +			end_animation = 1;
 +			return;
 +		}
  		files->current = 1;
 +	}
- }
  
- static void handle_signal(int sig)
-@@ -400,6 +411,8 @@
+ 	return;
+ 
+@@ -492,6 +506,8 @@
  				offset.y = value;
  			else if (!strcmp(key, "frames_per_second"))
  				framerate = value;

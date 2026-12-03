@@ -3,7 +3,7 @@
 
 PKG_NAME="splash-image"
 PKG_VERSION="87fc0f2bba09f51a7669d5ec1f62bbc4f2673c5b"
-PKG_SHA256=""
+PKG_SHA256="18583e736b669437ca293ccfe23406fbc76d07e831d83941fa8757f40d410483"
 PKG_LICENSE="GPL"
 PKG_SITE="https://coreelec.org"
 PKG_URL="https://github.com/CoreELEC/splash-image/archive/${PKG_VERSION}.tar.gz"
