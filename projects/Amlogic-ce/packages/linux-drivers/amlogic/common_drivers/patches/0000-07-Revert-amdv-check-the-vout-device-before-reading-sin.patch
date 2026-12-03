@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: SamuriHL <samurihl@msn.com>
+Date: Wed, 2 Dec 2026 20:16:01 -0500
+Subject: [PATCH 07/10] Revert "amdv: check the vout device before reading sink
+ min/max"
+
+This reverts commit 4dbe1c27ae176fde4c1cbef7506618fd7f62b976.
+---
+ drivers/media/enhancement/amdolby_vision/amdv.c | 6 ++----
+ 1 file changed, 2 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/media/enhancement/amdolby_vision/amdv.c b/drivers/media/enhancement/amdolby_vision/amdv.c
+index 3eb03aa7a..bef9c8510 100644
+--- a/drivers/media/enhancement/amdolby_vision/amdv.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv.c
+@@ -8899,8 +8899,7 @@ int amdv_parse_metadata_v1(struct vframe_s *vf,
+ 	}
+ 
+ 	if (dolby_vision_flags & FLAG_USE_SINK_MIN_MAX) {
+-		if (vinfo->vout_device && vinfo->vout_device->dv_info &&
+-		    vinfo->vout_device->dv_info->ieeeoui == 0x00d046) {
++		if (vinfo->vout_device->dv_info->ieeeoui == 0x00d046) {
+ 			if (vinfo->vout_device->dv_info->ver == 0) {
+ 				/* need lookup PQ table ... */
+ 			} else if (vinfo->vout_device->dv_info->ver == 1) {
+@@ -10477,8 +10476,7 @@ int amdv_parse_metadata_v2_stb(struct vframe_s *vf,
+ 	last_dst_format = dst_format;
+ 
+ 	if (dolby_vision_flags & FLAG_USE_SINK_MIN_MAX) {
+-		if (vinfo->vout_device && vinfo->vout_device->dv_info &&
+-		    vinfo->vout_device->dv_info->ieeeoui == 0x00d046) {
++		if (vinfo->vout_device->dv_info->ieeeoui == 0x00d046) {
+ 			if (vinfo->vout_device->dv_info->ver == 0) {
+ 				/* need lookup PQ table ... */
+ 			} else if (vinfo->vout_device->dv_info->ver == 1) {

@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: SamuriHL <samurihl@msn.com>
+Date: Wed, 2 Dec 2026 20:16:01 -0500
+Subject: [PATCH 04/10] Revert "amcsc: do not limit 8bit HDR output"
+
+This reverts commit d9ec1b3b91822e03fdbeb09305aa0f63fbbb4c17.
+---
+ drivers/media/enhancement/amvecm/amcsc.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/media/enhancement/amvecm/amcsc.c b/drivers/media/enhancement/amvecm/amcsc.c
+index f75f73a0b..e0963e519 100644
+--- a/drivers/media/enhancement/amvecm/amcsc.c
++++ b/drivers/media/enhancement/amvecm/amcsc.c
+@@ -87,7 +87,7 @@ static uint pre_gamut_conv_en;
+ signed int vd1_contrast_offset;
+ 
+ signed int saturation_offset;
+-bool limit_8bit_hdr10 = false;
++bool limit_8bit_hdr10 = true;
+ 
+ #ifndef CONFIG_AMLOGIC_ZAPPER_CUT
+ static bool cur_hdmi_out_fmt;
