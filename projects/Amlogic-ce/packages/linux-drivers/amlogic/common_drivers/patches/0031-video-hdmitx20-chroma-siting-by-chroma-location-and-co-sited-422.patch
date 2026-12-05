@@ -1,8 +1,8 @@
-From ad07518de415e3d513c44da7bd4e9604cd8ded81 Mon Sep 17 00:00:00 2001
+From ddc3c25c6bb28eeed26c598f731795c80d72803e Mon Sep 17 00:00:00 2001
 From: SamuriHL <samurihl@gmail.com>
-Date: Sun, 22 Nov 2026 11:39:27 -0500
-Subject: [PATCH] video: site 4:2:0 chroma by the stream's chroma location;
- hdmitx20: co-sited 4:2:2
+Date: Sat, 5 Dec 2026 06:10:36 -0500
+Subject: [PATCH] video: site 4:2:0 chroma by the stream's chroma location (BL
+ and DV EL); hdmitx20: co-sited 4:2:2
 
 Design: Silverbak.
 
@@ -13,9 +13,20 @@ even luma lines, so stock output puts their chroma half a luma line low
 and blends every output line 75/25. 4:2:2 output keeps that to the panel.
 The player now writes the stream's chroma location to vfmt_chroma_loc and
 the formatter uses phase 0 without the line-0 repeat for types 2/3.
-Interlaced, MVC, 4:2:2/4:4:4 sources, DV TV-core mode and DV dual layer
-keep the stock phase. vfmt_chroma_siting: 0 stock, 1 G12B (default),
-2 any chip.
+Interlaced, MVC/3D, 4:2:2/4:4:4 sources and DV TV-core mode keep the
+stock phase. vfmt_chroma_siting: 0 stock, 1 G12B (default), 2 any chip.
+
+DV dual layer is sited too. The VD2 formatter carrying the enhancement
+layer runs before core1's 2:1 EL upsampler, which uses the same centred
+phase for EL luma and chroma (ETSI GS CCM 001 Annex B.3). A half-size EL
+under a top-sited BL therefore has its chroma 1/4 EL line below its luma
+and gets phase 0xe with line-0 repeat; stock 0xc put it half a 4K line
+low. A full-size EL takes the BL's value; any other chroma location keeps
+stock. vfmt_el_iniphase (test, default -1 = this rule) forces the EL
+phase for an on-box sweep. One predicate decides both layers, so the BL
+no longer falls back to stock when an EL is present, and VD1's AFBC path
+now also keeps stock under 3D output like its MIF path. EL siting check
+and offset measurements by vlix.
 
 The G12B VPU->HDMI bridge decimates 4:4:4 to 4:2:2 by averaging pixel
 pairs, half a pixel right of the co-sited position CTA-861 defines and,
@@ -23,21 +34,21 @@ for bilinear-upsampled MIF video, 0.75 C0 + 0.25 C1 instead of C0.
 hdmitx_422_cosited takes the even pixel: 0 average, 1 G12B (default),
 2 any chip; writing it applies at once while the output is 4:2:2.
 ---
- drivers/media/video_sink/video_hw.c         | 86 +++++++++++++++++++++
- drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c | 49 ++++++++++++
- 2 files changed, 135 insertions(+)
+ drivers/media/video_sink/video_hw.c         | 137 ++++++++++++++++++++
+ drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c |  49 +++++++
+ 2 files changed, 186 insertions(+)
 
 diff --git a/drivers/media/video_sink/video_hw.c b/drivers/media/video_sink/video_hw.c
-index a90294a..6993a0f 100644
+index 5c8fccc..9ad3660 100644
 --- a/drivers/media/video_sink/video_hw.c
 +++ b/drivers/media/video_sink/video_hw.c
-@@ -912,6 +912,84 @@ static u32 postblend_color;
+@@ -912,6 +912,123 @@ static u32 postblend_color;
  u32 g_mosaic_mode;
  MODULE_PARM_DESC(g_mosaic_mode, "\n g_mosaic_mode\n");
  module_param(g_mosaic_mode, uint, 0664);
 +
 +/*
-+ * Vertical chroma siting for the VD1 4:2:0 -> 4:4:4 formatter (design:
++ * Vertical chroma siting for the 4:2:0 -> 4:4:4 formatters (design:
 + * Silverbak). Stock code always programs initial phase 0xc with line-0
 + * repeat, which is right for chroma_sample_loc_type 0/1 (chroma between
 + * luma lines 0 and 1) and puts type 2/3 chroma (co-sited with the even luma
@@ -50,16 +61,28 @@ index a90294a..6993a0f 100644
 + *   (never at close, so it outlives a stop); 0/1/2/5/6 keep the stock phase.
 + * vfmt_chroma_siting: 0 = stock phase for every stream; 1 = follow
 + *   vfmt_chroma_loc on validated chips (G12B); 2 = follow it on any chip.
-+ * vfmt_cosited_rpt: test switch, keep line-0 repeat with phase 0 for the
-+ *   co-sited case (default off: phase 0 starts on chroma row 0).
-+ * Interlaced, MVC, 4:2:2/4:4:4 sources, DV on TV SoCs (is_dovi_tv_on) and
-+ * DV dual-layer (an EL on VD2, whose formatter keeps the stock phase) are
-+ * left as stock. Single-layer DV on G12B (player-led, LLDV or TV-led) is
-+ * sited like any other HEVC base layer.
++ * vfmt_cosited_rpt: VD1 test switch, keep line-0 repeat with phase 0 for
++ *   the co-sited case. That puts chroma one chroma row (two luma lines)
++ *   low; default off: phase 0 starts on chroma row 0.
++ * Interlaced, MVC/3D, 4:2:2/4:4:4 sources and DV on TV SoCs
++ * (is_dovi_tv_on) are left as stock. DV on G12B (player-led, LLDV or
++ * TV-led) is sited like any other HEVC base layer, with or without an EL.
++ *
++ * DV enhancement layer (VD2, composed by core1 after this formatter): a
++ * half-size EL is upsampled 2:1 by the composer with the same centred phase
++ * for luma and chroma, so under a top-sited BL its chroma sits 1/4 EL line
++ * below its luma: phase 0xe with line-0 repeat. A full-size EL takes the
++ * BL's value. Under any other chroma location the EL keeps the stock phase.
++ * EL offsets measured on G12B by vlix.
++ * vfmt_el_iniphase: EL test knob, -1 (default) follows the rule above. For
++ *   an EL under a top-sited BL (where the rule acts), 0 forces phase 0
++ *   without line-0 repeat and 1..15 force that phase with line-0 repeat
++ *   (0xe = the half-size rule, 0xc = stock).
 + */
 +static int vfmt_chroma_loc;
 +static int vfmt_chroma_siting = 1;
 +static int vfmt_cosited_rpt;
++static int vfmt_el_iniphase = -1;
 +
 +static int vfmt_chroma_param_set(const char *val,
 +				 const struct kernel_param *kp)
@@ -89,12 +112,15 @@ index a90294a..6993a0f 100644
 +module_param_cb(vfmt_cosited_rpt, &vfmt_chroma_param_ops,
 +		&vfmt_cosited_rpt, 0664);
 +MODULE_PARM_DESC(vfmt_cosited_rpt, "\n test: line-0 repeat with co-sited phase\n");
++module_param_cb(vfmt_el_iniphase, &vfmt_chroma_param_ops,
++		&vfmt_el_iniphase, 0664);
++MODULE_PARM_DESC(vfmt_el_iniphase, "\n test: DV EL vertical phase, -1 rule, 0 no repeat, 1..15 with repeat\n");
 +
 +/* the DV enhancement-layer frame shown with the current VD1 frame (video.c) */
 +extern struct vframe_s *cur_dispbuf2;
 +
-+/* VD1 4:2:0 vertical formatter: should chroma row k land on luma line 2k? */
-+static bool vfmt_vert_cosited(u32 type)
++/* 4:2:0 vertical formatter: should chroma row k land on luma line 2k? */
++static bool vfmt_vert_cosited(u32 type, bool is_mvc)
 +{
 +	if (!vfmt_chroma_siting)
 +		return false;
@@ -106,35 +132,99 @@ index a90294a..6993a0f 100644
 +	if (type & (VIDTYPE_TYPEMASK | VIDTYPE_MVC | VIDTYPE_VIU_422 |
 +		    VIDTYPE_VIU_444 | VIDTYPE_RGB_444))
 +		return false;
-+	if (is_dovi_tv_on())
-+		return false;
-+	if (cur_dispbuf2)
++	if (is_mvc || is_dovi_tv_on())
 +		return false;
 +	return true;
++}
++
++/*
++ * VD2 vertical formatter bits (line-0 repeat and initial phase) for the DV
++ * EL of the current VD1 frame, or -1 to keep the stock phase. Half or full
++ * size as config_dvel_position() fetches it: an EL shorter than the BL is
++ * read as half its height.
++ */
++static int vfmt_el_vert(struct vframe_s *vf, u32 type, bool is_mvc)
++{
++	struct vframe_s *bl = vd_layer[0].dispbuf;
++	u32 el_h, bl_h;
++
++	if (!vf || vf != cur_dispbuf2 || !bl ||
++	    !vfmt_vert_cosited(type, is_mvc))
++		return -1;
++	if (vfmt_el_iniphase == 0)
++		return 0x0 << VFORMATTER_INIPHASE_BIT;
++	if (vfmt_el_iniphase > 0 && vfmt_el_iniphase <= 0xf)
++		return VFORMATTER_RPTLINE0_EN |
++			(vfmt_el_iniphase << VFORMATTER_INIPHASE_BIT);
++	el_h = (vf->type & VIDTYPE_COMPRESS) ? vf->compHeight : vf->height;
++	bl_h = (bl->type & VIDTYPE_COMPRESS) ? bl->compHeight : bl->height;
++	if (el_h < bl_h)
++		return VFORMATTER_RPTLINE0_EN | (0xe << VFORMATTER_INIPHASE_BIT);
++	return 0x0 << VFORMATTER_INIPHASE_BIT;
 +}
 +
  u32 pic_axis[4][4];
  /*********************************************************
   * Utils APIs
-@@ -2348,6 +2426,9 @@ static void vd1_set_dcu(struct video_layer_s *layer,
+@@ -2349,6 +2466,9 @@ static void vd1_set_dcu(struct video_layer_s *layer,
  		if (is_dovi_tv_on())
  			r |= VFORMATTER_ALWAYS_RPT |
  				(0x0 << VFORMATTER_INIPHASE_BIT);
-+		else if (vfmt_vert_cosited(type))
++		else if (vfmt_vert_cosited(type, is_mvc))
 +			r |= (vfmt_cosited_rpt ? VFORMATTER_RPTLINE0_EN : 0) |
 +				(0x0 << VFORMATTER_INIPHASE_BIT);
  		else
  			r |= VFORMATTER_RPTLINE0_EN |
  				(0xc << VFORMATTER_INIPHASE_BIT);
-@@ -2671,6 +2752,11 @@ static void vd1_set_dcu(struct video_layer_s *layer,
+@@ -2672,6 +2792,11 @@ static void vd1_set_dcu(struct video_layer_s *layer,
  			else
  				vini_phase =
  					(0xa << VFORMATTER_INIPHASE_BIT);
-+		} else if (vfmt_vert_cosited(type)) {
++		} else if (vfmt_vert_cosited(type, is_mvc)) {
 +			/* chroma co-sited with the even luma lines */
 +			vini_phase = (0x0 << VFORMATTER_INIPHASE_BIT);
 +			if (!vfmt_cosited_rpt)
 +				vrepeat = 0;
+ 		}
+ 		vformatter |= (vphase | vini_phase | vrepeat);
+ 
+@@ -2816,6 +2941,7 @@ static void vdx_set_dcu(struct video_layer_s *layer,
+ 	int layer_id = layer->layer_id;
+ 	u8 vpp_index = layer->vpp_index;
+ 	u32 vscale_skip_count = 0;
++	int el_vert;
+ 
+ 	if (!vf) {
+ 		pr_err("%s vf is NULL\n", __func__);
+@@ -2828,6 +2954,7 @@ static void vdx_set_dcu(struct video_layer_s *layer,
+ 	if ((type & VIDTYPE_MVC) || is_enable_3d_to_2d() ||
+ 	    is_3d_fp_output(process_3d_type))
+ 		is_mvc = true;
++	el_vert = vfmt_el_vert(vf, type, is_mvc);
+ 	pr_debug("%s for vd%d %p, type:0x%x, flag:%x\n",
+ 		 __func__, layer->layer_id, vf, type, vf->flag);
+ 
+@@ -2941,6 +3068,12 @@ static void vdx_set_dcu(struct video_layer_s *layer,
+ 			r |= HFORMATTER_RRT_PIXEL0 |
+ 				VFORMATTER_RPTLINE0_EN |
+ 				(0 << VFORMATTER_INIPHASE_BIT);
++		if (el_vert >= 0) {
++			r &= ~(VFORMATTER_RPTLINE0_EN |
++			       (VFORMATTER_INIPHASE_MASK <<
++				VFORMATTER_INIPHASE_BIT));
++			r |= el_vert;
++		}
+ 		if (cpu_after_eq(MESON_CPU_MAJOR_ID_TL1)) {
+ 			if ((type & VIDTYPE_VIU_444) ||
+ 			    (type & VIDTYPE_RGB_444)) {
+@@ -3174,6 +3307,10 @@ static void vdx_set_dcu(struct video_layer_s *layer,
+ 			else
+ 				vini_phase =
+ 					(0xa << VFORMATTER_INIPHASE_BIT);
++		} else if (el_vert >= 0) {
++			/* DV enhancement layer */
++			vrepeat = el_vert & VFORMATTER_RPTLINE0_EN;
++			vini_phase = el_vert & ~VFORMATTER_RPTLINE0_EN;
  		}
  		vformatter |= (vphase | vini_phase | vrepeat);
  

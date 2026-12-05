@@ -240,7 +240,16 @@ drivers/media/enhancement/amvecm/amcsc.c:} else if (osd_pq_now != forced_osd_pq)
 # (design: Silverbak) VD1 AFBC + MIF vertical formatter follow vfmt_chroma_loc;
 # hdmitx20 4:2:2 takes the even pixel instead of the pair average (mode set,
 # HDR CSC switch to Y422 12-bit, and the live sysfs setter: 3 call sites)
-drivers/media/video_sink/video_hw.c:static bool vfmt_vert_cosited(u32 type):1
-drivers/media/video_sink/video_hw.c:else if (vfmt_vert_cosited(type)):2
+drivers/media/video_sink/video_hw.c:static bool vfmt_vert_cosited(u32 type, bool is_mvc):1
+drivers/media/video_sink/video_hw.c:else if (vfmt_vert_cosited(type, is_mvc)):2
+# the BL is sited with an EL present (rel-ce22 0028's dual-layer early-out gone)
+drivers/media/video_sink/video_hw.c:if (cur_dispbuf2):0
+# VD2 carrying the DV EL: AFBC + MIF formatter take the EL phase; test knob
+drivers/media/video_sink/video_hw.c:static int vfmt_el_vert(struct vframe_s *vf, u32 type, bool is_mvc):1
+drivers/media/video_sink/video_hw.c:	el_vert = vfmt_el_vert(vf, type, is_mvc);:1
+drivers/media/video_sink/video_hw.c:		if (el_vert >= 0) {:1
+drivers/media/video_sink/video_hw.c:		} else if (el_vert >= 0) {:1
+drivers/media/video_sink/video_hw.c:		return VFORMATTER_RPTLINE0_EN | (0xe << VFORMATTER_INIPHASE_BIT);:1
+drivers/media/video_sink/video_hw.c:module_param_cb(vfmt_el_iniphase, &vfmt_chroma_param_ops,:1
 drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c:static void hdmitx_apply_422_dnsmp(void):1
 drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c:		hdmitx_apply_422_dnsmp();:3
