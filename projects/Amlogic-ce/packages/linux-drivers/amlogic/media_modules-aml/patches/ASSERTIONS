@@ -36,3 +36,11 @@ drivers/frame_provider/decoder/vc1/vvc1.c:			vf->duration = vvc1_amstream_dec_in
 drivers/frame_provider/decoder/vc1/vvc1.c:		if (decode_order):5
 drivers/frame_provider/decoder/vc1/vvc1.c:/* decode times: the first one now, a skip decodes a frame on */:1
 drivers/frame_provider/decoder/vc1/vvc1.c:hw->anchors_decoded < 2) {:1
+# 0006 (ce-canary 067b225e, matthane): the first dual-layer BL picture goes out
+# only once its EL has ended the access unit (no HDR10 blip at FEL start/seek).
+# The force_output goto path is gone from the non-v4l decoder; 0004's
+# once-per-picture guard in output_pic() stays (asserted above).
+drivers/frame_provider/decoder/h265/vh265.c:/* the el ended the access unit, so its bl picture is complete */:1
+drivers/frame_provider/decoder/h265/vh265.c:output_pic_display(hevc_ba, 1, true);:1
+drivers/frame_provider/decoder/h265/vh265.c:force_output:0
+drivers/frame_provider/decoder/h265/vh265.c:if (dec_status == HEVC_FIND_NEXT_PIC_NAL) {:1
