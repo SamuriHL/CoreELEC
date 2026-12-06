@@ -28,7 +28,7 @@ drivers/frame_provider/decoder/vc1/vvc1.c:hw->skip_pending++;:1
 drivers/frame_provider/decoder/vc1/vvc1.c:vvc1_skipped_picture(hw);:1
 drivers/frame_provider/decoder/vc1/vvc1.c:pts = hw->last_show_pts + DUR2PTS(:1
 drivers/frame_provider/decoder/vc1/vvc1.c:hw->ref_pic[0] = hw->ref_pic[1];:2
-drivers/frame_provider/decoder/vc1/vvc1.c:if (hw->buf_use[vf->index] > 0):2
+drivers/frame_provider/decoder/vc1/vvc1.c:if (hw->buf_use[vf->index] > 0):1
 drivers/frame_provider/decoder/vc1/vvc1.c:decode_order = ((unsigned long) vvc1_amstream_dec_info.param & 0x100) >> 8;:1
 drivers/frame_provider/decoder/vc1/vvc1.c:show->skipped = pic->skipped || !pic->pts_valid;:1
 drivers/frame_provider/decoder/vc1/vvc1.c:while (kfifo_len(&newframe_q) < 2 &&:1
@@ -46,3 +46,25 @@ drivers/frame_provider/decoder/h265/vh265.c:force_output:0
 drivers/frame_provider/decoder/h265/vh265.c:if (dec_status == HEVC_FIND_NEXT_PIC_NAL) {:1
 # 0007: a level-0 print when the EL releases the BL's first picture.
 drivers/frame_provider/decoder/h265/vh265.c:"el releases bl first poc %d\n",:1
+# 0008 (ce-canary ddecd7ab, matthane, ported): decode into display buffers, no CPU copy pool
+drivers/frame_provider/decoder/vc1/vvc1.c:COPY_DECODE_BUFFER_NUM_MAX:0
+drivers/frame_provider/decoder/vc1/vvc1.c:memcpy(decoder_bmmu_box_get_virt_addr:0
+drivers/frame_provider/decoder/vc1/vvc1.c:canvas1_info = (index2canvas(index) << 8) | slot;:1
+drivers/frame_provider/decoder/vc1/vvc1.c:buffer_index = hw->decoding_index;:1
+drivers/frame_provider/decoder/vc1/vvc1.c:WRITE_VREG(VC1_BUFFERIN, ~:1
+drivers/frame_provider/decoder/vc1/vvc1.c:WRITE_VREG(VC1_BUFFERIN, ~hw->release_mask);:1
+drivers/frame_provider/decoder/vc1/vvc1.c:hw->release_mask |= 1 << slot;:1
+drivers/frame_provider/decoder/vc1/vvc1.c:vvc1_flush_slots(hw);:1
+drivers/frame_provider/decoder/vc1/vvc1.c:if (--hw->ref_use[hw->refs[0]] == 0):1
+drivers/frame_provider/decoder/vc1/vvc1.c:hw->ref_use[hw->refs[0]]--;:0
+drivers/frame_provider/decoder/vc1/vvc1.c:hw->slot_buf[slot] = -1;:1
+drivers/frame_provider/decoder/vc1/vvc1.c:vvc1_unbind_slot(:4
+drivers/frame_provider/decoder/vc1/vvc1.c:vvc1_unbind_slot(hw, hw->decoding_index);:2
+drivers/frame_provider/decoder/vc1/vvc1.c:vf->index >= DECODE_BUFFER_NUM_MAX:0
+drivers/frame_provider/decoder/vc1/vvc1.c:hw->vfbuf_use[buffer_index] += decode_order ? 1 : 2;:1
+drivers/frame_provider/decoder/vc1/vvc1.c:if (kfifo_len(&newframe_q) < 2):1
+drivers/frame_provider/decoder/vc1/vvc1.c:hw->slot_buf[hw->pics[hw->decoding_index].slot] = -1;:1
+drivers/frame_provider/decoder/vc1/vvc1.c:spin_lock_irqsave(&lock, flags);:5
+drivers/frame_provider/decoder/vc1/vvc1.c:vdec_sync_irq(VDEC_IRQ_1);:2
+drivers/frame_provider/decoder/vc1/vvc1.c:printk_ratelimit():1
+drivers/frame_provider/decoder/vc1/vvc1.c:if (hw->buf_use[vf->index] > 0):1
