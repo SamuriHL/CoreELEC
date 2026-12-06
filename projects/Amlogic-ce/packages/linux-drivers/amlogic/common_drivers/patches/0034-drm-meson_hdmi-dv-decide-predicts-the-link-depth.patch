@@ -1,0 +1,60 @@
+From: SamuriHL <samurihl@gmail.com>
+Date: Sat, 5 Dec 2026 23:30:00 -0500
+Subject: [PATCH] drm/meson_hdmi: the DV decide predicts the link depth
+
+0033 asks the DV policy about the mode being set with a vinfo whose
+depth is 0, which the policy reads as 24-bit. With 24 bits it drops
+HDR, and under follow-sink an HDR10 source on a mode without DV then
+answers BYPASS, which the decide counts as DV: YUV444 8-bit, and the
+film plays SDR. Give the vinfo the depth the decide gives a non-DV link
+(30-bit when the sink has deep colour). The dv_predict text now says
+what N does after 0033.
+---
+--- a/drivers/drm/meson_hdmi.c
++++ b/drivers/drm/meson_hdmi.c
+@@ -325,7 +325,8 @@
+ 		return true;
+ }
+ 
+-static bool is_amdv_output_dv(const struct drm_display_mode *drm_mode)
++static bool is_amdv_output_dv(struct hdmitx_common *common,
++			      const struct drm_display_mode *drm_mode)
+ {
+ 	bool interlaced = drm_mode->flags & DRM_MODE_FLAG_INTERLACE;
+ 	struct vout_device_s dev = { .dv_info = hdmitx_common_get_dv_info() };
+@@ -334,6 +335,11 @@
+ 		.height = drm_mode->vdisplay,
+ 		.field_height = interlaced ? drm_mode->vdisplay / 2 : drm_mode->vdisplay,
+ 		.hdr_info = *hdmitx_common_get_hdr_info(),
++		/* the depth the decide gives a non-DV link: a 24-bit guess makes
++		 * the policy drop HDR and answer BYPASS, which reads as DV
++		 */
++		.cd = (common->rxcap.ColorDeepSupport & 0x78 ||
++		       common->rxcap.dc_30bit_420) ? COLORDEPTH_30B : COLORDEPTH_24B,
+ 		.vout_device = &dev,
+ 	};
+ 	int mode;
+@@ -356,12 +362,12 @@
+  * Y: a TV-led DV output at the plug-out is kept for the decisions of the dark
+  * enable, while the source is the same and the sink's parsed EDID offers
+  * standard DV at the mode.
+- * N: the core's target alone decides.
++ * N: the DV policy's answer for the mode being set alone decides.
+  */
+ static bool dv_predict = true;
+ module_param(dv_predict, bool, 0644);
+ MODULE_PARM_DESC(dv_predict,
+-		 "Y (default): a dark enable keeps the plug-out's TV-led DV link format. N: the DV core's current target only");
++		 "Y (default): a dark enable keeps the plug-out's TV-led DV link format. N: the DV policy's answer for the new mode only");
+ /* source format of a TV-led DV output, -1 for none */
+ static int dv_lit_src = -1;
+ static int dv_plugout_src = -1;
+@@ -423,7 +429,7 @@
+ 	struct hdmitx_color_attr fmt_attr = {};
+ 	const struct vinfo_s *vi;
+ 	bool dark;
+-	bool dv_out = is_amdv_output_dv(&crtc_state->base.adjusted_mode);
++	bool dv_out = is_amdv_output_dv(common, &crtc_state->base.adjusted_mode);
+ 
+ 	if (!outputmode) {
+ 		DRM_ERROR("%s current mode empty.\n", __func__);
