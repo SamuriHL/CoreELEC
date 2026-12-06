@@ -44,3 +44,5 @@ drivers/frame_provider/decoder/h265/vh265.c:/* the el ended the access unit, so 
 drivers/frame_provider/decoder/h265/vh265.c:output_pic_display(hevc_ba, 1, true);:1
 drivers/frame_provider/decoder/h265/vh265.c:force_output:0
 drivers/frame_provider/decoder/h265/vh265.c:if (dec_status == HEVC_FIND_NEXT_PIC_NAL) {:1
+# 0007: a level-0 print when the EL releases the BL's first picture.
+drivers/frame_provider/decoder/h265/vh265.c:"el releases bl first poc %d\n",:1

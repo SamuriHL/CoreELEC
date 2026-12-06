@@ -1,0 +1,23 @@
+From: SamuriHL <samurihl@gmail.com>
+Date: Sat, 5 Dec 2026 23:00:00 -0500
+Subject: [PATCH] vh265: log the el release of the first bl picture
+
+Tells a release by the el apart from the fallback at the bl's next
+picture header.
+---
+--- a/drivers/frame_provider/decoder/h265/vh265.c
++++ b/drivers/frame_provider/decoder/h265/vh265.c
+@@ -12072,8 +12072,12 @@
+ 
+ 					if (hevc_ba->cur_pic &&
+ 						hevc_ba->cur_pic->slice_type == 2 &&
+-						hevc_ba->vf_pre_count == 0)
++						hevc_ba->vf_pre_count == 0) {
++						hevc_print(hevc, 0,
++							"el releases bl first poc %d\n",
++							hevc_ba->cur_pic->POC);
+ 						output_pic_display(hevc_ba, 1, true);
++					}
+ 				}
+ 			}
+ 			vdec_schedule_work(&hevc->work);
