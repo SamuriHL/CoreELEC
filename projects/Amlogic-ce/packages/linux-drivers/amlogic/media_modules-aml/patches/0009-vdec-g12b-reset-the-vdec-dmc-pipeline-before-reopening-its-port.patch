@@ -1,0 +1,51 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sun, 6 Dec 2026 20:40:00 -0500
+Subject: [PATCH] vdec: G12B: reset the vdec DMC pipeline before reopening its port
+
+vdec_reset_core() closes the VDEC DMC port (DMC_REQ_CTRL bit 21), soft
+resets the VLD side and opens the port again. On G12B the HEVC
+counterpart resets its DMC pipelines (RESET7 level bits 13/14) between
+the two, and vdec_enable_DMC() resets them before opening a port, but
+this path did not. On G12B rev B (S922X-H/J) even vdec_init()'s G12B
+vdec_enable_DMC() never runs: get_cpu_major_id() reports that chip as
+TL1. So the first H.264 run after a stop that left the vdec pipeline
+dirty opened the port onto it. A VC-1 session does that: its remove
+gates the clock without a core reset on chips before TM2.
+
+The write that opens the port then never completed and the whole SoC
+froze. Captured twice with the Amlogic MMIO trace: the last access was
+the DMC_REQ_CTRL write setting bit 21 from vdec_reset_core() in the
+first ammvdec_h264 run after an amvdec_vc1 session; every other CPU's
+last access had completed. Reproduced by alternating the VC-1 disc menu
+and H.264 playback (one freeze in about 50 transitions).
+
+Pulse the vdec pipeline reset (RESET7 level bit 15) while the port is
+closed, as the HEVC path does. The chip test uses get_cpu_type(), as
+vdec_enable_DMC() does, so that rev B is covered.
+---
+--- a/drivers/frame_provider/decoder/utils/vdec.c
++++ b/drivers/frame_provider/decoder/utils/vdec.c
+@@ -5586,6 +5586,23 @@
+ 	WRITE_VREG(DOS_SW_RESET0, (1<<3)|(1<<4)|(1<<5)|(1<<7)|(1<<8)|(1<<9));
+ 	WRITE_VREG(DOS_SW_RESET0, 0);
+ 
++	/*
++	 * G12B: reset the vdec DMC pipeline (RESET7 bit 15) while the DMC
++	 * port is closed, before it is opened again below, as
++	 * hevc_reset_core() does for the HEVC pipelines (bits 13/14) and
++	 * vdec_enable_DMC() does on this chip. Without it, opening the
++	 * port after a stop that left the pipeline dirty can stall the DMC
++	 * and freeze the whole SoC. get_cpu_type(), as in vdec_enable_DMC():
++	 * get_cpu_major_id() reports G12B rev B as TL1.
++	 */
++	if (get_cpu_type() == AM_MESON_CPU_MAJOR_ID_G12B &&
++		!is_vdec_hevc_combine()) {
++		WRITE_RESET_REG(RESET7_REGISTER_LEVEL,
++			READ_RESET_REG(RESET7_REGISTER_LEVEL) & (~(1 << 15)));
++		WRITE_RESET_REG(RESET7_REGISTER_LEVEL,
++			READ_RESET_REG(RESET7_REGISTER_LEVEL) | (1 << 15));
++	}
++
+ 	// clear mmu config
+ 	if ((vdec && (vdec->core_mask & CORE_MASK_HEVC) == 0) ||
+ 		is_vdec_hevc_combine()) {
