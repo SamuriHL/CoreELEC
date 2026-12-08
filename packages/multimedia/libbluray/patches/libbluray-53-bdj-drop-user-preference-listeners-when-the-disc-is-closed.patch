@@ -1,0 +1,60 @@
+From c6299ca8121c634795706e1cccab5d3903ce317b Mon Sep 17 00:00:00 2001
+From: SamuriHL <samurihl@msn.com>
+Date: Tue, 8 Dec 2026 18:02:12 -0500
+Subject: [PATCH] bdj: drop user preference listeners when the disc is closed
+
+The UserPreferenceManager is created once and kept for the life of
+the JVM. A disc Xlet that adds a UserPreferenceChangeListener and
+never removes it keeps that listener after the disc is closed, and
+through it the Xlet, its class loader and everything the disc made,
+the same leak the listener lists of DiscManager and the AppsDatabase
+had. Clear the listeners at shutdown, after the Xlets are terminated.
+A call from an Xlet does nothing.
+---
+ .../org/dvb/user/UserPreferenceManager.java     | 17 +++++++++++++++++
+ .../bdj/java/org/videolan/Libbluray.java        |  1 +
+ 2 files changed, 18 insertions(+)
+
+diff --git a/src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java b/src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java
+index 5406e3c..cfff704 100644
+--- a/src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java
++++ b/src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java
+@@ -38,6 +38,23 @@ public class UserPreferenceManager {
+         }
+     }
+ 
++    /* called only from Libbluray.shutdown(), after all Xlets are terminated: the manager lives
++     * for the whole JVM, so a listener a disc never removed would keep that disc's Xlet */
++    public static void shutdown() {
++        if (org.videolan.BDJXletContext.getCurrentContext() != null) {
++            return;
++        }
++        UserPreferenceManager m;
++        synchronized (instanceLock) {
++            m = instance;
++        }
++        if (m != null) {
++            synchronized (m.listeners) {
++                m.listeners.clear();
++            }
++        }
++    }
++
+     public void read(Preference p) {
+         SecurityManager sm = System.getSecurityManager();
+         if (sm != null) {
+diff --git a/src/libbluray/bdj/java/org/videolan/Libbluray.java b/src/libbluray/bdj/java/org/videolan/Libbluray.java
+index e54ebbf..140b271 100644
+--- a/src/libbluray/bdj/java/org/videolan/Libbluray.java
++++ b/src/libbluray/bdj/java/org/videolan/Libbluray.java
+@@ -445,6 +445,7 @@ public class Libbluray {
+             EventManager.shutdown();
+             Status.shutdown();
+             BDJListeners.shutdown();
++            org.dvb.user.UserPreferenceManager.shutdown();
+             ServiceContextFactoryImpl.shutdown();
+             FontFactory.unloadDiscFonts();
+         } catch (Throwable e) {
+-- 
+2.43.0
+
