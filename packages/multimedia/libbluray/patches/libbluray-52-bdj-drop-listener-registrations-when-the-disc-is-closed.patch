@@ -1,0 +1,79 @@
+From 13a8dfe36940796d6a3c258c626ea78509e28203 Mon Sep 17 00:00:00 2001
+From: SamuriHL <samurihl@msn.com>
+Date: Mon, 7 Dec 2026 20:44:21 -0500
+Subject: [PATCH] bdj: drop listener registrations when the disc is closed
+
+DiscManager and the AppsDatabase are created once and kept for the
+life of the JVM, which in the player is the life of the process. A
+disc Xlet that adds a listener to one and never removes it keeps that
+listener after the disc is closed, and through it the Xlet, its class
+loader and every image and buffer the disc made. One menu disc kept
+about 16 MB this way per session, and after six sessions the 256 MB
+heap ran out (OutOfMemoryError in image decoding and in the
+background plane).
+
+Keep every listener list in a weak set and clear them all at
+shutdown, after the Xlets are terminated.
+---
+ .../bdj/java/org/videolan/BDJListeners.java   | 22 +++++++++++++++++++
+ .../bdj/java/org/videolan/Libbluray.java      |  1 +
+ 2 files changed, 23 insertions(+)
+
+diff --git a/src/libbluray/bdj/java/org/videolan/BDJListeners.java b/src/libbluray/bdj/java/org/videolan/BDJListeners.java
+index fba6341..1fba0ab 100644
+--- a/src/libbluray/bdj/java/org/videolan/BDJListeners.java
++++ b/src/libbluray/bdj/java/org/videolan/BDJListeners.java
+@@ -18,9 +18,12 @@
+  */
+ package org.videolan;
+ 
++import java.util.Collections;
+ import java.util.EventObject;
+ import java.util.Iterator;
+ import java.util.LinkedList;
++import java.util.Map;
++import java.util.WeakHashMap;
+ 
+ import javax.media.ControllerEvent;
+ import javax.media.ControllerListener;
+@@ -62,6 +65,25 @@ import org.dvb.media.VideoFormatEvent;
+ public class BDJListeners {
+     private LinkedList listeners = new LinkedList();
+ 
++    /* Every list, to drop all registrations when the disc is closed. A list held by an
++     * object that lives for the whole JVM (DiscManager, AppsDatabase) would otherwise keep
++     * the listeners of every closed disc, and with them that disc's Xlets and images. */
++    private static final Map allLists = Collections.synchronizedMap(new WeakHashMap());
++
++    public BDJListeners() {
++        allLists.put(this, null);
++    }
++
++    /* called only from Libbluray.shutdown(), after all Xlets are terminated */
++    public static void shutdown() {
++        Object[] lists;
++        synchronized (allLists) {
++            lists = allLists.keySet().toArray();
++        }
++        for (int i = 0; i < lists.length; i++)
++            ((BDJListeners)lists[i]).clear();
++    }
++
+     public void add(Object listener) {
+         if (listener != null) {
+             BDJXletContext ctx = BDJXletContext.getCurrentContext();
+diff --git a/src/libbluray/bdj/java/org/videolan/Libbluray.java b/src/libbluray/bdj/java/org/videolan/Libbluray.java
+index 0a05894..e54ebbf 100644
+--- a/src/libbluray/bdj/java/org/videolan/Libbluray.java
++++ b/src/libbluray/bdj/java/org/videolan/Libbluray.java
+@@ -444,6 +444,7 @@ public class Libbluray {
+             IxcRegistry.shutdown();
+             EventManager.shutdown();
+             Status.shutdown();
++            BDJListeners.shutdown();
+             ServiceContextFactoryImpl.shutdown();
+             FontFactory.unloadDiscFonts();
+         } catch (Throwable e) {
+-- 
+2.43.0
+
