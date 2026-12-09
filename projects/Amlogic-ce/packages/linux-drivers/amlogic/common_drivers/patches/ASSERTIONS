@@ -265,3 +265,7 @@ include/linux/amlogic/media/amdolbyvision/dolby_vision.h:get_amdv_mode_for(:1
 # 0034: the decide's vinfo carries the predicted link depth
 drivers/drm/meson_hdmi.c:common->rxcap.dc_30bit_420) ? COLORDEPTH_30B : COLORDEPTH_24B,:1
 drivers/drm/meson_hdmi.c:bool dv_out = is_amdv_output_dv(common, &crtc_state->base.adjusted_mode);:1
+# 0035 (upstream 2dd2fc30a): Kodi brightness/contrast must not turn vadj1 on under the DV PQ bypass
+drivers/media/enhancement/amvecm/amvecm.c:ve_vadj1_user_enable:3
+# 0036 (upstream 82079b1cf): no CMA reserved for the camera ISP on G12B
+arch/arm64/boot/dts/amlogic/coreelec_g12b_common.dtsi:isp_cma_reserved:linux,isp_cma:1

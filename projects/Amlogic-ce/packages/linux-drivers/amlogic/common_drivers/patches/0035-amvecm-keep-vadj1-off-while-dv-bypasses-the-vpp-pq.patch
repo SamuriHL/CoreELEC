@@ -1,0 +1,83 @@
+From 2dd2fc30a798449f7ef6cbbaca68aad9310070dc Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Thu, 3 Dec 2026 13:55:21 +0100
+Subject: [PATCH] amvecm: keep vadj1 off while dv bypasses the vpp pq
+
+The Kodi brightness and contrast settings change the picture behind
+the dv core from the second VS10 playback on, or after a change
+during Dolby Vision. The brightness1 and contrast1 sysfs stores turn
+vadj1 on directly. The pq cache does not see this, so the dv bypass
+does not turn it off again.
+---
+ drivers/media/enhancement/amvecm/amve.c   | 12 ++++++++++++
+ drivers/media/enhancement/amvecm/amve.h   |  1 +
+ drivers/media/enhancement/amvecm/amvecm.c |  9 +++------
+ 3 files changed, 16 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/media/enhancement/amvecm/amve.c b/drivers/media/enhancement/amvecm/amve.c
+index a61276286..69c757d55 100644
+--- a/drivers/media/enhancement/amvecm/amve.c
++++ b/drivers/media/enhancement/amvecm/amve.c
+@@ -3802,6 +3802,18 @@ int get_ep_ipt_flag(void)
+ 	return ep_ipt_flag;
+ }
+ 
++void ve_vadj1_user_enable(void)
++{
++	pq_cfg.vadj1_en = 1;
++	if (dv_pq_bypass != 1 && dv_pq_bypass != 2) {
++		if (get_cpu_type() >= MESON_CPU_MAJOR_ID_G12A)
++			WRITE_VPP_REG_BITS(VPP_VADJ1_MISC, 1, 0, 1);
++		else
++			WRITE_VPP_REG_BITS(VPP_VADJ_CTRL, 1, 0, 1);
++		pq_cfg_cur.vadj1_en = 1;
++	}
++}
++
+ int mtx_mul_mtx(int (*mtx_a)[3], int (*mtx_b)[3], int (*mtx_out)[3])
+ {
+ 	int i, j, k;
+diff --git a/drivers/media/enhancement/amvecm/amve.h b/drivers/media/enhancement/amvecm/amve.h
+index 6cbdef2c5..c59f56d2b 100644
+--- a/drivers/media/enhancement/amvecm/amve.h
++++ b/drivers/media/enhancement/amvecm/amve.h
+@@ -227,6 +227,7 @@ void set_viu2_gamma_regs(int en, int sel);
+ void amvecm_wb_enable(int enable);
+ void amvecm_wb_enable_sub(int enable);
+ int vpp_pq_ctrl_config(struct pq_ctrl_s pq_cfg, enum wr_md_e md, int vpp_index);
++void ve_vadj1_user_enable(void);
+ unsigned int skip_pq_ctrl_load(struct am_reg_s *p);
+ void set_pre_gamma_reg(struct pre_gamma_table_s *pre_gma_tb, int vpp_index);
+ void lcd_gamma_api(unsigned int index,
+diff --git a/drivers/media/enhancement/amvecm/amvecm.c b/drivers/media/enhancement/amvecm/amvecm.c
+index 7a0e91bda..94b874c7a 100644
+--- a/drivers/media/enhancement/amvecm/amvecm.c
++++ b/drivers/media/enhancement/amvecm/amvecm.c
+@@ -870,10 +870,7 @@ static ssize_t video_adj1_brightness_store(struct class *cla,
+ 		chip_type_id == chip_t3x)
+ 		return count;
+ 
+-	if (get_cpu_type() >= MESON_CPU_MAJOR_ID_G12A)
+-		WRITE_VPP_REG_BITS(VPP_VADJ1_MISC, 1, 0, 1);
+-	else
+-		WRITE_VPP_REG_BITS(VPP_VADJ_CTRL, 1, 0, 1);
++	ve_vadj1_user_enable();
+ 
+ 	return count;
+ }
+@@ -918,10 +915,10 @@ static ssize_t video_adj1_contrast_store(struct class *cla,
+ #endif
+ 	if (get_cpu_type() >= MESON_CPU_MAJOR_ID_G12A) {
+ 		WRITE_VPP_REG_BITS(VPP_VADJ1_Y_2, val, 0, 8);
+-		WRITE_VPP_REG_BITS(VPP_VADJ1_MISC, 1, 0, 1);
++		ve_vadj1_user_enable();
+ 	} else {
+ 		WRITE_VPP_REG_BITS(VPP_VADJ1_Y, val, 0, 8);
+-		WRITE_VPP_REG_BITS(VPP_VADJ_CTRL, 1, 0, 1);
++		ve_vadj1_user_enable();
+ 	}
+ 
+ 	return count;
+-- 
+2.43.0
+

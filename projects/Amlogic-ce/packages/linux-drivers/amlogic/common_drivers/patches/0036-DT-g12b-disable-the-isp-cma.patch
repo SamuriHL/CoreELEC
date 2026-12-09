@@ -1,0 +1,30 @@
+From 82079b1cf53ceee546269252131b4f7afb284cf6 Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Tue, 8 Dec 2026 09:58:04 +0100
+Subject: [PATCH] DT: g12b: disable the isp cma
+
+The w400 based trees reserve 84 MB for the camera isp, which has no
+driver in CoreELEC. On the 2 GB Fire TV Cube 2nd gen the 512 MB codec
+cma then finds no free range and fails to allocate, so no video plays.
+---
+ arch/arm64/boot/dts/amlogic/coreelec_g12b_common.dtsi | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/amlogic/coreelec_g12b_common.dtsi b/arch/arm64/boot/dts/amlogic/coreelec_g12b_common.dtsi
+index ba934fb45..4e06b72c2 100644
+--- a/arch/arm64/boot/dts/amlogic/coreelec_g12b_common.dtsi
++++ b/arch/arm64/boot/dts/amlogic/coreelec_g12b_common.dtsi
+@@ -11,6 +11,10 @@
+ 		galcore_reserved:linux,galcore {
+ 			size = <0x0 0x1000000>;
+ 		};
++
++		isp_cma_reserved:linux,isp_cma {
++			status = "disabled";
++		};
+ 	};
+ 
+ 	cpu_opp_table0: cpu_opp_table0 {
+-- 
+2.43.0
+
