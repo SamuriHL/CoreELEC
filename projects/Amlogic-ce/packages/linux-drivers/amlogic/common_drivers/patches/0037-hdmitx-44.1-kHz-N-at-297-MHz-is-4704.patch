@@ -1,0 +1,30 @@
+From: SamuriHL <samurihl@gmail.com>
+Date: Wed, 9 Dec 2026 20:45:41 -0500
+Subject: [PATCH] hdmitx: 44.1 kHz N at 297 MHz is 4704
+
+The HDMI N/CTS table gives N 4704 with CTS 247500 for 44.1 kHz at a
+297 MHz TMDS clock, and the 30/36/48-bit rows here already use 4704.
+4707 is off by three: with auto-CTS the audio rate is unchanged, but the
+measured CTS is not an integer and alternates between two values.
+
+Same fix as pannal's 24f2579cc0 for the 4.9 tree.
+---
+ drivers/media/vout/hdmitx_common/hdmitx_audio.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/media/vout/hdmitx_common/hdmitx_audio.c b/drivers/media/vout/hdmitx_common/hdmitx_audio.c
+index e235b1b5c..03b17ab70 100644
+--- a/drivers/media/vout/hdmitx_common/hdmitx_audio.c
++++ b/drivers/media/vout/hdmitx_common/hdmitx_audio.c
+@@ -286,7 +286,7 @@ static const struct hdmi_audio_fs_ncts aud_44k1_para = {
+ 	},
+ 	.array[11] = {
+ 		.tmds_clk = 297000,
+-		.n = 4707,
++		.n = 4704,
+ 		.cts = 247500,
+ 		.n_30bit = 4704,
+ 		.cts_30bit = 309375,
+-- 
+2.43.0
+

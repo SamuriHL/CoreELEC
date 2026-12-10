@@ -269,3 +269,5 @@ drivers/drm/meson_hdmi.c:bool dv_out = is_amdv_output_dv(common, &crtc_state->ba
 drivers/media/enhancement/amvecm/amvecm.c:ve_vadj1_user_enable:3
 # 0036 (upstream 82079b1cf): no CMA reserved for the camera ISP on G12B
 arch/arm64/boot/dts/amlogic/coreelec_g12b_common.dtsi:isp_cma_reserved:linux,isp_cma:1
+# 0037: 44.1 kHz N at 297 MHz is 4704 (HDMI table)
+drivers/media/vout/hdmitx_common/hdmitx_audio.c:.n = 4707,:0
