@@ -271,3 +271,6 @@ drivers/media/enhancement/amvecm/amvecm.c:ve_vadj1_user_enable:3
 arch/arm64/boot/dts/amlogic/coreelec_g12b_common.dtsi:isp_cma_reserved:linux,isp_cma:1
 # 0037: 44.1 kHz N at 297 MHz is 4704 (HDMI table)
 drivers/media/vout/hdmitx_common/hdmitx_audio.c:.n = 4707,:0
+# 0038: a dropped frame keeps the multi-instance current metadata (pannal f68a76a5ac idea, multi path)
+drivers/media/enhancement/amdolby_vision/amdv.c:a dropped frame fills the spare buffer, keeps current:1
+drivers/media/enhancement/amdolby_vision/amdv.c:dv_inst[dv_id].current_id = dv_inst[dv_id].current_id ^ 1;:1

@@ -1,0 +1,58 @@
+From: SamuriHL <samurihl@gmail.com>
+Date: Thu, 10 Dec 2026 11:05:00 -0500
+Subject: [PATCH] amdv: a dropped frame keeps the multi-instance current
+ metadata
+
+In multi_dv_mode the metadata is double-buffered per instance: the
+control path hands the DV core in_md = md_buf[current_id] on every
+vsync of the shown frame, and the next frame parses into the other
+buffer. A dropped frame was parsed and made current, then returned
+before in_md was updated, so the frame after it parsed into the buffer
+in_md still pointed at: a repeat of the shown frame could program the
+next frame's metadata, or a mix of both.
+
+Parse a dropped frame into the spare buffer without making it current
+or recording its sizes, in parse_sei_and_meta and on the v2 src_fmt
+path. Same idea as pannal's f68a76a5ac for the single-instance path,
+which is not live on our boxes.
+---
+ drivers/media/enhancement/amdolby_vision/amdv.c | 18 +++++++++++++-----
+ 1 file changed, 13 insertions(+), 5 deletions(-)
+
+--- a/drivers/media/enhancement/amdolby_vision/amdv.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv.c
+@@ -6697,10 +6697,16 @@
+ 				     p_comp_buf);
+ 
+ 	if (multi_dv_mode) {
++		/* A dropped frame is parsed into the spare buffer but not made
++		 * current: in_md still points at the shown frame's buffer, which
++		 * the next frame would otherwise overwrite under the control path.
++		 */
+ 		if (ret == 0) {
+-			dv_inst[inst_id].current_id = next_id;
+-			dv_inst[inst_id].last_total_comp_size = *total_comp_size;
+-			dv_inst[inst_id].last_total_md_size = *total_md_size;
++			if (!drop_flag) {
++				dv_inst[inst_id].current_id = next_id;
++				dv_inst[inst_id].last_total_comp_size = *total_comp_size;
++				dv_inst[inst_id].last_total_md_size = *total_md_size;
++			}
+ 		} else { /*parser err, use backup md and comp*/
+ 			unsigned int __eseq;
+ 
+@@ -10133,8 +10139,10 @@
+ 			if (ret == 1) { /*parse succeeded*/
+ 				meta_flag_bl = 0;
+ 				src_format = FORMAT_DOVI;
+-				dv_inst[dv_id].current_id = dv_inst[dv_id].current_id ^ 1;
+-				cur_md_id = dv_inst[dv_id].current_id;
++				/* a dropped frame fills the spare buffer, keeps current */
++				cur_md_id = dv_inst[dv_id].current_id ^ 1;
++				if (!drop_flag)
++					dv_inst[dv_id].current_id = cur_md_id;
+ 				memcpy(dv_inst[dv_id].md_buf[cur_md_id],
+ 				       vf->src_fmt.md_buf,
+ 				       vf->src_fmt.md_size);
+-- 
+2.43.0
