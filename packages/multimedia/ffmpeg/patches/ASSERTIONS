@@ -15,3 +15,9 @@ libavcodec/hevc/hevcdec.c:params_exported = export_stream_params_from_slice(s, n
 # pristine 2 + this patch 1; and the codec capability that makes avformat use it
 libavcodec/hevc/hevcdec.c:ret = export_stream_params_from_sei(s);:3
 libavcodec/hevc/hevcdec.c:FF_CODEC_CAP_SKIP_FRAME_FILL_PARAM:1
+
+# --- 0005: DTS:X object syncwords (D0 IMAX, D1..D4 DTS:X) -------------------------
+# (chk-dev / v-lix via pannal/CoreELEC ffmpeg 0005 + 0008, syncword half only)
+libavcodec/dca_syncwords.h:#define    DCA_SYNCWORD_XLL_X_OBJ            0xF14000D0U:1
+libavcodec/dca_xll.c:if (extradata_syncword == DCA_SYNCWORD_XLL_X_IMAX) {:1
+libavcodec/dca_xll.c:(extradata_syncword >> 1) == (DCA_SYNCWORD_XLL_X_IMAX >> 1):0
