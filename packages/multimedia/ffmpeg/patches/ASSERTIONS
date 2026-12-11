@@ -21,3 +21,8 @@ libavcodec/hevc/hevcdec.c:FF_CODEC_CAP_SKIP_FRAME_FILL_PARAM:1
 libavcodec/dca_syncwords.h:#define    DCA_SYNCWORD_XLL_X_OBJ            0xF14000D0U:1
 libavcodec/dca_xll.c:if (extradata_syncword == DCA_SYNCWORD_XLL_X_IMAX) {:1
 libavcodec/dca_xll.c:(extradata_syncword >> 1) == (DCA_SYNCWORD_XLL_X_IMAX >> 1):0
+
+# --- 011: TrueHD/MLP major sync timed after skipped units ------------------------
+# (matthane, upstream CoreELEC 0bfc51e07f; beta 3 D2)
+libavcodec/mlp_parser.c:static unsigned check_access_unit(const uint8_t *buf, int length, int is_mlp, unsigned *eos):1
+libavcodec/mlp_parser.c:int skipped_units;:1
