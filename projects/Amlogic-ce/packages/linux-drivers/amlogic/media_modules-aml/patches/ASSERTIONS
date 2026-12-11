@@ -68,3 +68,6 @@ drivers/frame_provider/decoder/vc1/vvc1.c:spin_lock_irqsave(&lock, flags);:5
 drivers/frame_provider/decoder/vc1/vvc1.c:vdec_sync_irq(VDEC_IRQ_1);:2
 drivers/frame_provider/decoder/vc1/vvc1.c:printk_ratelimit():1
 drivers/frame_provider/decoder/vc1/vvc1.c:if (hw->buf_use[vf->index] > 0):1
+# upstream 7a657e48 (matthane): the vld units drain at the stop, before the dmc port-off; 0009 keeps the reopen reset
+drivers/frame_provider/decoder/utils/vdec.c:			amvdec_disable();:1
+drivers/frame_provider/decoder/utils/amvdec.c:while (READ_VREG(MCW_DBLK_WRRSP_CNT) & (0xfff << 16)) {:1
