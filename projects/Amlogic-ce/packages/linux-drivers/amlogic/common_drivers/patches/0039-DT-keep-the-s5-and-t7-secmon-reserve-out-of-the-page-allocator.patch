@@ -1,0 +1,56 @@
+From bd70c69ee8f39e2860d56569468f5fbf59c9cb07 Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Fri, 11 Dec 2026 10:16:29 +0100
+Subject: [PATCH] DT: keep the s5 and t7 secmon reserve out of the page
+ allocator
+
+BL31 and BL32 keep their memory in the secmon reserve at 0x05000000.
+The S5 override and the debian vendor tree used by the T7 boards turn
+it into a reusable CMA pool, so the page allocator can give these pages
+to any movable allocation. With the CMA-first policy this happens once
+CMA fills up, and the first write raises an SError panic.
+---
+ arch/arm64/boot/dts/amlogic/coreelec_s5_common.dtsi | 9 ---------
+ arch/arm64/boot/dts/amlogic/coreelec_t7_common.dtsi | 6 ++++++
+ 2 files changed, 6 insertions(+), 9 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/amlogic/coreelec_s5_common.dtsi b/arch/arm64/boot/dts/amlogic/coreelec_s5_common.dtsi
+index 4e5ae1ff9..729f0c144 100644
+--- a/arch/arm64/boot/dts/amlogic/coreelec_s5_common.dtsi
++++ b/arch/arm64/boot/dts/amlogic/coreelec_s5_common.dtsi
+@@ -42,15 +42,6 @@
+ 			size = <0x0 0x70000000>;
+ 		};
+ 
+-		secmon_reserved:linux,secmon {
+-			compatible = "shared-dma-pool";
+-			reusable;
+-			size = <0x0 0x400000>;
+-			alloc-ranges = <0x0 0x05000000 0x0 0x00400000>;
+-			/delete-property/ no-map;
+-			/delete-property/ reg;
+-		};
+-
+ 		camera_cma_reserved:linux,camera_cma {
+ 			status = "disable";
+ 		};
+diff --git a/arch/arm64/boot/dts/amlogic/coreelec_t7_common.dtsi b/arch/arm64/boot/dts/amlogic/coreelec_t7_common.dtsi
+index 2bb14f18e..ce587252c 100644
+--- a/arch/arm64/boot/dts/amlogic/coreelec_t7_common.dtsi
++++ b/arch/arm64/boot/dts/amlogic/coreelec_t7_common.dtsi
+@@ -78,6 +78,12 @@
+ 			size = <0x0 0x11000000>;
+ 			alignment = <0x0 0x400000>;
+ 		};
++
++		secmon_reserved:linux,secmon {
++			/delete-property/ reusable;
++			/delete-property/ clear-map;
++			no-map;
++		};
+ 	};
+ 
+ 	secmon {
+-- 
+2.43.0
+
