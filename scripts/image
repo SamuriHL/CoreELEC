@@ -232,7 +232,7 @@ if [ -n "${DEVICE}" ] && [ -d "${PROJECT_DIR}/${PROJECT}/devices/${DEVICE}/files
 fi
 
 # Both glibc and nss-mdns provide nsswitch.conf. Keep local hosts authoritative.
-sed -i '/^hosts:/s/\<files\>/files plexdirect [NOTFOUND=return]/' "${INSTALL}/etc/nsswitch.conf"
+sed -i '/^hosts:/s/\<files\>/files plexdirect [NOTFOUND=return TRYAGAIN=return]/' "${INSTALL}/etc/nsswitch.conf"
 
 # Replace placeholders with values in install script to eMMC
 if [ -f ${INSTALL}/usr/bin/install2emmc ]; then
