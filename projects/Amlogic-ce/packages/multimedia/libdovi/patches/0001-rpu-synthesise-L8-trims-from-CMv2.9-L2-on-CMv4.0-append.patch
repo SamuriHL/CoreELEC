@@ -133,7 +133,7 @@ diff --git a/dolby_vision/src/rpu/extension_metadata/blocks/level8.rs b/dolby_vi
 index 8b1a2c8..756d542 100644
 --- a/dolby_vision/src/rpu/extension_metadata/blocks/level8.rs
 +++ b/dolby_vision/src/rpu/extension_metadata/blocks/level8.rs
-@@ -6,7 +6,21 @@ use bitvec_helpers::{
+@@ -6,7 +6,19 @@ use bitvec_helpers::{
  #[cfg(feature = "serde")]
  use serde::{Deserialize, Serialize, Serializer, ser::SerializeStruct};
  
@@ -141,14 +141,12 @@ index 8b1a2c8..756d542 100644
 +use super::{ExtMetadataBlock, ExtMetadataBlockInfo, ExtMetadataBlockLevel2, MAX_12_BIT_VALUE};
 +use crate::utils::nits_to_pq_12_bit;
 +
-+/// Preset target displays with a known peak brightness, usable in L8
-+/// without an authored L10 block: subset of
-+/// [`super::level10::PRESET_TARGET_DISPLAYS`], one index per distinct
-+/// brightness (see [`ExtMetadataBlockLevel8::trim_target_nits`]).
++/// Preset target displays usable in L8 without an authored L10 block:
++/// one index per distinct brightness, only from the displays the Amlogic
++/// STB 2.6 DM resolves without L10 (1, 27, 28, 37, 38, 48, 49); it skips
++/// an L8 trim for any other index, e.g. 16 (48 nits) or 42 (108 nits).
 +const PRESET_TRIM_TARGETS: &[(u8, u16)] = &[
 +    (1, 100),
-+    (16, 48),
-+    (42, 108),
 +    (27, 600),
 +    (48, 1000),
 +    (37, 2000),
@@ -156,7 +154,7 @@ index 8b1a2c8..756d542 100644
  
  /// Creative intent trim passes per target display peak brightness
  /// For CM v4.0, L8 metadata only is present and used to compute L2
-@@ -160,6 +174,63 @@ impl ExtMetadataBlockLevel8 {
+@@ -160,6 +172,63 @@ impl ExtMetadataBlockLevel8 {
              _ => 100,
          }
      }
@@ -295,8 +293,8 @@ index 0c68252..1a8fd92 100644
 +            ExtMetadataBlockLevel8::preset_target_index_for_pq(nits_to_pq_12_bit(1000u16)),
 +            48
 +        );
-+        // extremes clamp to the dimmest/brightest presets
-+        assert_eq!(ExtMetadataBlockLevel8::preset_target_index_for_pq(0), 16);
++        assert_eq!(ExtMetadataBlockLevel8::preset_target_index_for_pq(nits_to_pq_12_bit(108u16)), 1);
++        assert_eq!(ExtMetadataBlockLevel8::preset_target_index_for_pq(0), 1);
 +        assert_eq!(ExtMetadataBlockLevel8::preset_target_index_for_pq(4095), 37);
 +    }
 +
