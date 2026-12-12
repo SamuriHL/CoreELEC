@@ -229,18 +229,18 @@ Stereo and AC3/DTS passthrough must keep CA = 0.
 +static void aml_dai_tdm_chmap_ctl_remove(struct snd_pcm_substream *substream)
 +{
 +	struct snd_card *card;
-+	int i;
++	struct snd_pcm_str *str;
 +
-+	if (!substream->pcm || !substream->pcm->card)
++	/* only playback creates it; a capture close must not remove it */
++	if (substream->stream != SNDRV_PCM_STREAM_PLAYBACK ||
++	    !substream->pcm || !substream->pcm->card)
 +		return;
 +
++	str = &substream->pcm->streams[SNDRV_PCM_STREAM_PLAYBACK];
 +	card = substream->pcm->card;
 +	down_write(&card->controls_rwsem);
-+	for (i = 0; i < 2; i++) {
-+		if (substream->pcm->streams[i].chmap_kctl)
-+			snd_ctl_remove(card,
-+				       substream->pcm->streams[i].chmap_kctl);
-+	}
++	if (str->chmap_kctl)
++		snd_ctl_remove(card, str->chmap_kctl);
 +	up_write(&card->controls_rwsem);
 +}
 +

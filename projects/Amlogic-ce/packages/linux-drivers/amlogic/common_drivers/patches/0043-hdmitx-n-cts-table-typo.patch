@@ -1,0 +1,17 @@
+From: samurihl
+Subject: [PATCH] hdmitx: N/CTS table typo 58250 -> 56250
+
+The value is not read today; fixed so a future reader gets the right one.
+Review 12-12 coreelec N/CTS note.
+---
+--- a/drivers/media/vout/hdmitx_common/hdmitx_audio.c
++++ b/drivers/media/vout/hdmitx_common/hdmitx_audio.c
+@@ -317,7 +317,7 @@
+ 		.n_30bit = 9152,
+ 		.cts_30bit = 46875,
+ 		.n_36bit = 9152,
+-		.cts_36bit = 58250,
++		.cts_36bit = 56250,
+ 		.n_48bit = 6864,
+ 		.cts_48bit = 56250,
+ 	},

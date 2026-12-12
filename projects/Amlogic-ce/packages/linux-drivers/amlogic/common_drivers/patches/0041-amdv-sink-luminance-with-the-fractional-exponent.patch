@@ -1,0 +1,118 @@
+From: samurihl
+Subject: [PATCH] amdv: sink luminance with the CTA-861.3 fractional exponent
+
+The sink's max luminance is 50 * 2^(CV/32); the code shifted CV >> 5 and
+dropped the fraction (CV 138 gave 800 nits, not 994). The min is computed
+in 64 bits (800 nits at CV 24 wrapped to 48) and reset whenever the max
+is, so a new sink never keeps the last one's min. Review 12-12 coreelec #5.
+---
+--- a/drivers/media/enhancement/amdolby_vision/amdv.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv.c
+@@ -4,6 +4,7 @@
+  */
+ 
+ #include <linux/types.h>
++#include <linux/math64.h>
+ #include <linux/init.h>
+ #include <linux/module.h>
+ #include <linux/kernel.h>
+@@ -394,7 +395,30 @@
+  * path call sites below - the two legacy control_path ones and the
+  * multi_control_path one, which is the only live site on a CMv4.0 ko).
+  */
+-static unsigned int amdv_target_min = 1; /* 0.0001 */
++#define AMDV_TARGET_MIN_DEFAULT 1 /* 0.0001 */
++static unsigned int amdv_target_min = AMDV_TARGET_MIN_DEFAULT;
++
++/* round(1000 * 2^(i/32)): the fractional part of CTA-861.3's 50 * 2^(CV/32) */
++static const u16 cta_lumi_frac[32] = {
++	1000, 1022, 1044, 1067, 1091, 1114, 1139, 1164,
++	1189, 1215, 1242, 1269, 1297, 1325, 1354, 1384,
++	1414, 1445, 1477, 1509, 1542, 1576, 1610, 1646,
++	1682, 1719, 1756, 1795, 1834, 1874, 1915, 1957
++};
++
++/* CTA-861.3 HDR static metadata block: Desired Content Max Luminance, nits */
++static u32 cta_max_lumi_nits(u32 cv)
++{
++	cv &= 0xff;
++	return ((50u << (cv >> 5)) * cta_lumi_frac[cv & 31] + 500) / 1000;
++}
++
++/* Desired Content Min Luminance = max * (CV/255)^2 / 100, in 0.0001 nits */
++static u32 cta_min_lumi(u32 max_nits, u32 cv)
++{
++	cv &= 0xff;
++	return (u32)div_u64((u64)max_nits * 10000 * cv * cv, 255 * 255 * 100);
++}
+ static unsigned int amdv_target_max[3][3] = {
+ 	{ 4000, 1000, 100 }, /* DV => DV/HDR/SDR */
+ 	{ 1000, 1000, 100 }, /* HDR =>  DV/HDR/SDR */
+@@ -9396,17 +9420,12 @@
+ 			if (vinfo->hdr_info.lumi_max) {
+ 				/* Luminance value = 50 * (2 ^ (CV/32)) */
+ 				graphic_max =
+-				target_lumin_max = 50 <<
+-					(vinfo->hdr_info.lumi_max >> 5);
+-				/* Desired Content Min Luminance =*/
+-				/*	Desired Content Max Luminance*/
+-				/*	* (CV/255) * (CV/255) / 100	*/
++				target_lumin_max =
++					cta_max_lumi_nits(vinfo->hdr_info.lumi_max);
+ 				graphic_min =
+ 				amdv_target_min =
+-					target_lumin_max * 10000
+-					* vinfo->hdr_info.lumi_min
+-					* vinfo->hdr_info.lumi_min
+-					/ (255 * 255 * 100);
++					cta_min_lumi(target_lumin_max,
++						     vinfo->hdr_info.lumi_min);
+ 			}
+ 		}
+ 		if (target_lumin_max) {
+@@ -9418,9 +9437,11 @@
+ 			amdv_target_max[2][1] =
+ 				target_lumin_max;
+ 		} else {
++			/* no sink luminance: this sink's defaults, not the last one's */
+ 			memcpy(amdv_target_max,
+ 			       amdv_default_max,
+ 			       sizeof(amdv_target_max));
++			amdv_target_min = AMDV_TARGET_MIN_DEFAULT;
+ 		}
+ 		if (!amdv_graphics_from_sink || amdv_graphic_max) {
+ 			graphic_min = fmt_graphic_min;
+@@ -11022,17 +11043,12 @@
+ 			if (vinfo->hdr_info.lumi_max) {
+ 				/* Luminance value = 50 * (2 ^ (CV/32)) */
+ 				graphic_max =
+-				target_lumin_max = 50 <<
+-					(vinfo->hdr_info.lumi_max >> 5);
+-				/* Desired Content Min Luminance =*/
+-				/*	Desired Content Max Luminance*/
+-				/*	* (CV/255) * (CV/255) / 100	*/
++				target_lumin_max =
++					cta_max_lumi_nits(vinfo->hdr_info.lumi_max);
+ 				graphic_min =
+ 				amdv_target_min =
+-					target_lumin_max * 10000
+-					* vinfo->hdr_info.lumi_min
+-					* vinfo->hdr_info.lumi_min
+-					/ (255 * 255 * 100);
++					cta_min_lumi(target_lumin_max,
++						     vinfo->hdr_info.lumi_min);
+ 			}
+ 		}
+ 		if (target_lumin_max) {
+@@ -11044,9 +11060,11 @@
+ 			amdv_target_max[2][1] =
+ 				target_lumin_max;
+ 		} else {
++			/* no sink luminance: this sink's defaults, not the last one's */
+ 			memcpy(amdv_target_max,
+ 			       amdv_default_max,
+ 			       sizeof(amdv_target_max));
++			amdv_target_min = AMDV_TARGET_MIN_DEFAULT;
+ 		}
+ 		if (!amdv_graphics_from_sink || amdv_graphic_max) {
+ 			graphic_min = fmt_graphic_min;

@@ -24,7 +24,7 @@
 # --- 0001 / 0006 / 0007: DM target luminance overrides -----------------------
 drivers/media/enhancement/amdolby_vision/amdv.c:static unsigned int amdv_target_max_override;:1
 drivers/media/enhancement/amdolby_vision/amdv.c:module_param(amdv_target_min_override, uint, 0664);:1
-drivers/media/enhancement/amdolby_vision/amdv.c:static unsigned int amdv_target_min = 1;:1
+drivers/media/enhancement/amdolby_vision/amdv.c:static unsigned int amdv_target_min = AMDV_TARGET_MIN_DEFAULT;:1
 
 # --- 0002 / 0005: DV VSIF hold across a disc session -------------------------
 drivers/media/enhancement/amdolby_vision/amdv.c:static bool dolby_vision_vsif_hold;:1
@@ -277,3 +277,11 @@ drivers/media/enhancement/amdolby_vision/amdv.c:dv_inst[dv_id].current_id = dv_i
 # 0039 (upstream bd70c69ee): S5/T7 secmon reserve (BL31/BL32) out of the page allocator (SError panics)
 arch/arm64/boot/dts/amlogic/coreelec_s5_common.dtsi:secmon_reserved:linux,secmon:0
 arch/arm64/boot/dts/amlogic/coreelec_t7_common.dtsi:/delete-property/ clear-map;:1
+# 0041: CTA-861.3 sink luminance with the fractional exponent, min in u64, min reset per sink
+# (3 = the static initialiser + the reset in each of the two control paths)
+drivers/media/enhancement/amdolby_vision/amdv.c:static u32 cta_max_lumi_nits(u32 cv):1
+drivers/media/enhancement/amdolby_vision/amdv.c:amdv_target_min = AMDV_TARGET_MIN_DEFAULT;:3
+# 0042: amdv_target_max_override bounded to the PQ ceiling
+drivers/media/enhancement/amdolby_vision/amdv.c:module_param_cb(amdv_target_max_override,:1
+# 0043: 48 kHz 36-bit CTS at 25.175 MHz is 56250
+drivers/media/vout/hdmitx_common/hdmitx_audio.c:.cts_36bit = 58250,:0

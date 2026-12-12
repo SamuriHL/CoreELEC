@@ -1,0 +1,40 @@
+From: samurihl
+Subject: [PATCH] amdv: reject a target max override above 10000 nits
+
+PQ ends at 10000 nits; a larger override wrote out-of-range metadata.
+The parameter now refuses it with -EINVAL. Review 12-12 coreelec #15a.
+---
+--- a/drivers/media/enhancement/amdolby_vision/amdv.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv.c
+@@ -453,7 +453,30 @@
+ static unsigned int amdv_target_max_override;
+ module_param(amdv_target_min_override, uint, 0664);
+ MODULE_PARM_DESC(amdv_target_min_override, "\n amdv_target_min_override\n");
+-module_param(amdv_target_max_override, uint, 0664);
++/*
++ * The max override reaches the multi control path as nits * 10000 in an int
++ * (set_target_max_lum): refuse what PQ cannot carry rather than wrap.
++ */
++static int amdv_target_max_override_set(const char *val,
++					const struct kernel_param *kp)
++{
++	unsigned int v;
++	int ret = kstrtouint(val, 0, &v);
++
++	if (ret)
++		return ret;
++	if (v > 10000)
++		return -EINVAL;
++	return param_set_uint(val, kp);
++}
++
++static const struct kernel_param_ops amdv_target_max_override_ops = {
++	.set = amdv_target_max_override_set,
++	.get = param_get_uint,
++};
++
++module_param_cb(amdv_target_max_override, &amdv_target_max_override_ops,
++		&amdv_target_max_override, 0664);
+ MODULE_PARM_DESC(amdv_target_max_override, "\n amdv_target_max_override\n");
+ 
+ static unsigned int dv_HDR10_graphics_max = 300;
