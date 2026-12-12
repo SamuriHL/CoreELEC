@@ -222,3 +222,6 @@ src/libbluray/bdj/java/org/videolan/Libbluray.java:BDJListeners.shutdown();:1
 # 53 (Java): user preference listeners dropped when the disc is closed
 src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java:if (org.videolan.BDJXletContext.getCurrentContext() != null) {:1
 src/libbluray/bdj/java/org/videolan/Libbluray.java:org.dvb.user.UserPreferenceManager.shutdown();:1
+# 54 (Java): a deferred start ends at its release, not at a timer
+src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:PENDING_START_LIMIT_MS:0
+src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:no wall-clock limit of its own: the player releases every start:1

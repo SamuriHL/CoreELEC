@@ -1,0 +1,40 @@
+From: SamuriHL <samurihl@msn.com>
+Subject: [PATCH] bdj: a deferred start ends at its release, not at a timer
+
+Patch 17's deferred StartEvent waited for the player's release of the
+start marker, with a second, independent 15 s wall-clock limit in
+BDHandler ("no first picture reported ... starting anyway"). The player
+already bounds every start it holds (its own limit, logged), releases a
+flushed start with its restart, and an application action on the player
+delivers the start first (endPendingStart); a closed player cancels the
+poll. Java's limit counted from Player.start(), earlier than the
+player's, so in a fault it fired first and the two limits raced.
+Remove it: the release is the one event that ends the wait.
+---
+diff --git a/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java b/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java
+--- a/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java
++++ b/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java
+@@ -447,11 +447,12 @@
+         if (event == PRESENTATION_POLL) {
+             if (!startPending)
+                 return;
++            /* no wall-clock limit of its own: the player releases every start
++             * it holds (its first picture, or its own logged bound), an
++             * application action delivers it first (endPendingStart), and a
++             * closed player cancels the poll */
+             if (Libbluray.presentationInfo(2) == pendingGen) {
+                 resolvePendingStart("presented (poll)", true);
+-            } else if (System.currentTimeMillis() - pendingSince > PENDING_START_LIMIT_MS) {
+-                logger.error("start " + pendingGen + ": no first picture reported in " + PENDING_START_LIMIT_MS + " ms, starting anyway");
+-                resolvePendingStart("fallback", false);
+             }
+             return;
+         }
+@@ -888,7 +889,6 @@
+     private TimerTask pendingTask = null;
+     private static Timer pendingStartTimer = null;
+     private static final int PRESENTATION_POLL = -1000;
+-    private static final long PENDING_START_LIMIT_MS = 15000;
+     private static final Logger logger = Logger.getLogger(BDHandler.class.getName());
+ 
+     public static final double TO_SECONDS = 1 / 90000.0d;
