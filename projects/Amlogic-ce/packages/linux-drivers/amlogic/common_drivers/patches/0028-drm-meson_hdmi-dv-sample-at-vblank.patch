@@ -16,11 +16,14 @@ sampling stops on the attached reading, which the plug-out then
 latches. Reads only; no hardware writes. dv_predict=N is unaffected:
 the record is only read by a prediction.
 
+S6 and G12B only, as 0027 (dv_predict_soc()): on any other SoC the
+sampler returns before it reads anything.
+
 ---
 diff --git a/drivers/drm/meson_hdmi.c b/drivers/drm/meson_hdmi.c
 --- a/drivers/drm/meson_hdmi.c
 +++ b/drivers/drm/meson_hdmi.c
-@@ -361,6 +361,22 @@
+@@ -374,6 +374,26 @@
  	return get_amdv_src_format(VD1_PATH);
  }
  
@@ -31,8 +34,12 @@ diff --git a/drivers/drm/meson_hdmi.c b/drivers/drm/meson_hdmi.c
 + */
 +void meson_hdmitx_dv_sample(void)
 +{
-+	const struct vinfo_s *vi = get_current_vinfo();
++	const struct vinfo_s *vi;
 +
++	/* other SoCs: nothing in the VPU IRQ, as in the release */
++	if (!dv_predict_soc())
++		return;
++	vi = get_current_vinfo();
 +	if (!vi || !vi->name || !strcmp(vi->name, "null") || !strcmp(vi->name, "invalid") ||
 +	    !vi->vout_device || !vi->vout_device->dv_info ||
 +	    vi->vout_device->dv_info->ieeeoui != DV_IEEE_OUI)

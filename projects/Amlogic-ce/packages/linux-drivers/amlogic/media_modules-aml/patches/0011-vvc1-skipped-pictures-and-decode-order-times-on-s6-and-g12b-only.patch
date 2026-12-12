@@ -1,0 +1,153 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sat, 12 Dec 2026 12:00:00 -0500
+Subject: [PATCH] vvc1: skipped pictures and decode-order times on S6 and G12B
+ only
+
+0005 (skipped pictures shown, decode-order times with KEYFRAME_PTS_ONLY,
+one frame per interlaced picture) is validated on S6 and G12B. It ran on
+every SoC. Any other SoC now keeps the published release's VC-1: a skip
+is not shown, and with KEYFRAME_PTS_ONLY an anchor takes the decode time
+of the next anchor, or the first decode tick after it that no B used
+when the ucode reported nothing for a skipped P (matthane's dts_stamps,
+release patch 0006, re-added here under its own flag).
+
+The gate is latched per session in vvc1_local_init(), from get_cpu_type()
+(is_meson_g12b_cpu() || is_meson_s6_cpu()); media_modules'
+get_cpu_major_id() reports G12B rev B as TL1. vc1_validated: -1 (default) by
+SoC, 0 the release's path, 1 skips shown and decode-order times. Each
+session logs the path it takes.
+
+With vc1_validated off no skip enters refs[], so a buffer is never referenced
+twice and update_reference() keeps the release's anchor sequence: the
+first anchor shown at once, the second held, each later one showing the
+previous. What stays from 0008 and 0010 are the slot, locking and
+teardown fixes, not behaviour.
+---
+--- a/drivers/frame_provider/decoder/vc1/vvc1.c
++++ b/drivers/frame_provider/decoder/vc1/vvc1.c
+@@ -152,6 +152,16 @@
+ static u32 avi_flag;
+ /* KEYFRAME_PTS_ONLY: every picture carries its decode time (AVI, MKV VfW) */
+ static u32 decode_order;
++/*
++ * Skipped pictures shown and decode_order times are validated on S6 and
++ * G12B only. Any other SoC keeps the release's VC-1: skips not shown, and
++ * with KEYFRAME_PTS_ONLY an anchor stamped with the next anchor's decode
++ * time (dts_stamps). -1 by SoC, 0 the release's, 1 skips and decode_order.
++ */
++static int vc1_validated = -1;
++/* vc1_validated as latched at the session's init */
++static bool vc1_validated_on;
++static u32 dts_stamps;
+ static u32 unstable_pts_debug;
+ static u32 unstable_pts;
+ static u32 vvc1_ratio;
+@@ -285,6 +295,11 @@
+ 	bool last_show_valid;
+ 	u32 last_show_pts;
+ 	u64 last_show_pts64;
++	/* dts_stamps (the release's path, vc1_validated off) */
++	bool held_open;
++	bool held_skip;
++	u32 held_next;
++	u64 held_next64;
+ 	u32 interlace_flag;
+ 	u32 new_type;
+ 	u32 canvas_mode;
+@@ -545,10 +560,25 @@
+ 			show->pts_valid = pic->pts_valid;
+ 			show->pts = pic->pts;
+ 			show->pts64 = pic->pts64;
++		} else if (dts_stamps && hw->held_skip) {
++			/* the release's: at the next anchor's decode time */
++			show->pts = hw->held_next;
++			show->pts64 = hw->held_next64;
++		} else if (dts_stamps && pic->pts_valid) {
++			show->pts = pic->pts;
++			show->pts64 = pic->pts64;
++			show->pts_valid = 1;
+ 		}
+ 	}
+ 	hw->refs[1] = pic->index;
+ 	hw->ref_pic[1] = *pic;
++	if (dts_stamps) {
++		hw->held_skip = false;
++		hw->held_open = pic->pts_valid;
++		hw->held_next = pic->pts + DUR2PTS(vvc1_amstream_dec_info.rate);
++		hw->held_next64 = pic->pts64 +
++			div_u64((u64)DUR2PTS(vvc1_amstream_dec_info.rate) * 100, 9);
++	}
+ 	vc1_print(0, VC1_DEBUG_DETAIL,"%s: hw->refs[0] = %d, hw->refs[1] = %d\n", __func__, hw->refs[0], hw->refs[1]);
+ 	return show;
+ }
+@@ -1064,7 +1094,9 @@
+ 		return IRQ_HANDLED;
+ 	} else if (status_reg == DECODE_STATUS_PIC_SKIPPED) {//PIC Skipped
+ 		vc1_print(0, VC1_DEBUG_DETAIL, "%s: PIC_SKIPPED picture_type invalid\n", __func__);
+-		hw->skip_pending++;
++		/* the release's (vc1_validated off): a skip is not shown */
++		if (vc1_validated_on)
++			hw->skip_pending++;
+ 		WRITE_VREG(DECODE_STATUS, 0);
+ 		return IRQ_HANDLED;
+ 	} else if (status_reg == DECODE_STATUS_BUF_INVALID) {
+@@ -1231,6 +1263,27 @@
+ 		if (vvc1_amstream_dec_info.rate == 0)
+ 			vvc1_amstream_dec_info.rate = PTS2DUR(frm.rate);
+ 
++		/*
++		 * dts_stamps: the ucode reports nothing for a skipped P, an
++		 * anchor: it takes the first decode tick after the held anchor
++		 * that no B used
++		 */
++		if (dts_stamps && hw->held_open && hw->pics[hw->decoding_index].pts_valid) {
++			u32 tick = DUR2PTS(vvc1_amstream_dec_info.rate);
++			u32 cur = hw->pics[hw->decoding_index].pts;
++
++			if ((int)(cur - hw->held_next) > (int)(tick / 2)) {
++				hw->held_skip = true;
++				hw->held_open = false;
++			} else if (picture_type == I_PICTURE || picture_type == P_PICTURE) {
++				hw->held_open = false;
++			} else {
++				hw->held_next = cur + tick;
++				hw->held_next64 = hw->pics[hw->decoding_index].pts64 +
++					div_u64((u64)tick * 100, 9);
++			}
++		}
++
+ 		if (hw->throw_pb_flag && picture_type != I_PICTURE) {
+ 				vc1_print(0, VC1_DEBUG_DETAIL, "%s: WRITE_VREG(VC1_BUFFERIN, 0x%x) decoding_index %d, for throwing picture with type of %d\n",
+ 					__func__, ~(1 << hw->pics[hw->decoding_index].slot),
+@@ -1758,7 +1811,20 @@
+ 	vvc1_ratio = (vvc1_amstream_dec_info.ratio >> DISP_RATIO_ASPECT_RATIO_BIT);
+ 
+ 	avi_flag = (unsigned long) vvc1_amstream_dec_info.param & 0x01;
+-	decode_order = ((unsigned long) vvc1_amstream_dec_info.param & 0x100) >> 8;
++	/* per session; not get_cpu_major_id(): it reports G12B rev B as TL1 */
++	if (!is_reset)
++		vc1_validated_on = vc1_validated < 0 ?
++			(is_meson_g12b_cpu() || is_meson_s6_cpu()) : vc1_validated != 0;
++	decode_order = vc1_validated_on &&
++		(((unsigned long) vvc1_amstream_dec_info.param & 0x100) >> 8);
++	dts_stamps = !vc1_validated_on &&
++		(((unsigned long) vvc1_amstream_dec_info.param & 0x100) >> 8);
++	hw->held_open = false;
++	hw->held_skip = false;
++	if (!is_reset)
++		pr_info("vvc1: %s path, decode times %d\n",
++			vc1_validated_on ? "real_player" : "release",
++			(int)(((unsigned long) vvc1_amstream_dec_info.param & 0x100) >> 8));
+ 
+ 	unstable_pts = (((unsigned long) vvc1_amstream_dec_info.param & 0x40) >> 6);
+ 	if (unstable_pts_debug == 1) {
+@@ -2169,6 +2235,9 @@
+ module_param(without_display_mode, uint, 0664);
+ MODULE_PARM_DESC(without_display_mode, "\n amvdec_vc1 without_display_mode\n");
+ 
++module_param(vc1_validated, int, 0664);
++MODULE_PARM_DESC(vc1_validated, "\n amvdec_vc1 -1 by SoC (S6, G12B: skips shown, decode_order), 0 the release's, 1 skips shown, decode_order\n");
++
+ /****************************************/
+ module_init(amvdec_vc1_driver_init_module);
+ module_exit(amvdec_vc1_driver_remove_module);

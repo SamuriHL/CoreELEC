@@ -24,19 +24,25 @@ not a DV signal over a 422 12-bit one.
 
 dv_predict=N gives the previous decision.
 
+Validated on S6 and G12B only (get_cpu_type(), dv_predict_soc()). On any
+other SoC the decision is is_amdv_output_dv()'s alone and nothing is
+recorded at a decision or a plug-out, whatever dv_predict says: the
+release's path.
+
 ---
 diff --git a/drivers/drm/meson_hdmi.c b/drivers/drm/meson_hdmi.c
 --- a/drivers/drm/meson_hdmi.c
 +++ b/drivers/drm/meson_hdmi.c
-@@ -26,6 +26,7 @@
+@@ -26,6 +26,8 @@
  #include <linux/amlogic/media/vout/hdmitx_common/hdmitx_types.h>
  #include <linux/amlogic/media/amdolbyvision/dolby_vision.h>
  #include <linux/amlogic/media/amvecm/amvecm.h>
 +#include <linux/amlogic/media/vout/vout_notify.h>
++#include <linux/amlogic/media/registers/cpu_version.h>
  #include <linux/miscdevice.h>
  #include <linux/moduleparam.h>
  #include <linux/mutex.h>
-@@ -334,6 +335,54 @@
+@@ -334,6 +336,66 @@
  	       mode != AMDV_OUTPUT_MODE_SDR8;
  }
  
@@ -57,6 +63,18 @@ diff --git a/drivers/drm/meson_hdmi.c b/drivers/drm/meson_hdmi.c
 +/* source format of a TV-led DV output, -1 for none */
 +static int dv_lit_src = -1;
 +static int dv_plugout_src = -1;
++
++/*
++ * Validated on S6 and G12B. Any other SoC keeps the release's path whatever
++ * dv_predict says: the enable's decision is is_amdv_output_dv()'s alone, and
++ * nothing is recorded at a decision, a plug-out or (0028) a vblank.
++ */
++static bool dv_predict_soc(void)
++{
++	int cpu = get_cpu_type();
++
++	return cpu == MESON_CPU_MAJOR_ID_G12B || cpu == MESON_CPU_MAJOR_ID_S6;
++}
 +
 +static int dv_tvled_src(void)
 +{
@@ -91,7 +109,7 @@ diff --git a/drivers/drm/meson_hdmi.c b/drivers/drm/meson_hdmi.c
  static int meson_hdmitx_decide_color_attr
  	(struct hdmitx_common *common, struct am_meson_crtc_state *crtc_state,
  	struct hdmitx_color_attr *attr, u64 sequence_id)
-@@ -343,6 +392,9 @@
+@@ -343,6 +405,9 @@
  	enum hdmi_vic vic;
  	char* colour_sampling[] = {"RGB","YUV422","YUV444","YUV420"};
  	struct hdmitx_color_attr fmt_attr = {};
@@ -101,28 +119,32 @@ diff --git a/drivers/drm/meson_hdmi.c b/drivers/drm/meson_hdmi.c
  
  	if (!outputmode) {
  		DRM_ERROR("%s current mode empty.\n", __func__);
-@@ -355,6 +407,20 @@
+@@ -355,6 +420,24 @@
  		return -EINVAL;
  	}
  
-+	vi = get_current_vinfo();
-+	dark = !vi || !vi->name || !strcmp(vi->name, "null") || !strcmp(vi->name, "invalid");
-+	if (!dark) {
-+		WRITE_ONCE(dv_plugout_src, -1);
-+		WRITE_ONCE(dv_lit_src, dv_tvled_src());
-+	} else if (!dv_out && READ_ONCE(dv_predict) && READ_ONCE(dv_plugout_src) >= 0 &&
-+		   is_amdv_enable() && get_amdv_ll_policy() == 0 &&
-+		   get_amdv_src_format(VD1_PATH) == READ_ONCE(dv_plugout_src) &&
-+		   dv_sink_std_at(&crtc_state->base.adjusted_mode)) {
-+		dv_out = true;
-+		DRM_INFO("dv_predict %s: TV-led DV at the plug-out, kept for this dark enable\n",
-+			 outputmode);
++	if (dv_predict_soc()) {
++		vi = get_current_vinfo();
++		dark = !vi || !vi->name || !strcmp(vi->name, "null") ||
++		       !strcmp(vi->name, "invalid");
++		if (!dark) {
++			WRITE_ONCE(dv_plugout_src, -1);
++			WRITE_ONCE(dv_lit_src, dv_tvled_src());
++		} else if (!dv_out && READ_ONCE(dv_predict) &&
++			   READ_ONCE(dv_plugout_src) >= 0 &&
++			   is_amdv_enable() && get_amdv_ll_policy() == 0 &&
++			   get_amdv_src_format(VD1_PATH) == READ_ONCE(dv_plugout_src) &&
++			   dv_sink_std_at(&crtc_state->base.adjusted_mode)) {
++			dv_out = true;
++			DRM_INFO("dv_predict %s: TV-led DV at the plug-out, kept for this dark enable\n",
++				 outputmode);
++		}
 +	}
 +
  	// set default
  	comm_state.state_sequence_id = sequence_id;
  	attr->colorformat = HDMI_COLORSPACE_YUV444;
-@@ -367,7 +433,7 @@
+@@ -367,7 +450,7 @@
  	// try autoselect
  	// check if any colour subsampling is set
  	// force colour subsampling when DV mode
@@ -131,7 +153,7 @@ diff --git a/drivers/drm/meson_hdmi.c b/drivers/drm/meson_hdmi.c
  		int cs = attr->colorformat;
  		if (get_amdv_ll_policy() == 0 /* DOLBY_VISION_LL_DISABLE */) {
  			attr->colorformat = HDMI_COLORSPACE_YUV444;
-@@ -410,7 +476,7 @@
+@@ -410,7 +493,7 @@
  
  	// check for bit colourdepth limit
  	// force bit colourdepth when DV mode
@@ -140,7 +162,7 @@ diff --git a/drivers/drm/meson_hdmi.c b/drivers/drm/meson_hdmi.c
  		int cd = bitdepth_to_colordepth(attr->bitdepth);
  		if (get_amdv_ll_policy() == 0 /* DOLBY_VISION_LL_DISABLE */) {
  			attr->bitdepth = colordepth_to_bitdepth(COLORDEPTH_24B);
-@@ -2724,10 +2790,30 @@
+@@ -2730,10 +2813,32 @@
  		 * dark state over the lit one, and the rise would restore
  		 * nothing.
  		 */
@@ -155,19 +177,21 @@ diff --git a/drivers/drm/meson_hdmi.c b/drivers/drm/meson_hdmi.c
 +			 * core away from DV: a TV-led reading stands, and once
 +			 * the core has dropped, the last lit decision's.
 +			 */
-+			const struct vinfo_s *vi = get_current_vinfo();
-+			bool sink = vi && vi->vout_device && vi->vout_device->dv_info &&
-+				    vi->vout_device->dv_info->ieeeoui == DV_IEEE_OUI;
-+			int src = dv_tvled_src();
-+			bool lit = src < 0 && !sink;
++			if (dv_predict_soc()) {
++				const struct vinfo_s *vi = get_current_vinfo();
++				bool sink = vi && vi->vout_device && vi->vout_device->dv_info &&
++					    vi->vout_device->dv_info->ieeeoui == DV_IEEE_OUI;
++				int src = dv_tvled_src();
++				bool lit = src < 0 && !sink;
 +
-+			if (lit)
-+				src = READ_ONCE(dv_lit_src);
++				if (lit)
++					src = READ_ONCE(dv_lit_src);
 +
-+			WRITE_ONCE(dv_plugout_src, src);
-+			DRM_INFO("dv_predict: plug-out target %d src %d, sink %s, latch %d (%s)\n",
-+				 get_amdv_target_mode(), get_amdv_src_format(VD1_PATH),
-+				 sink ? "attached" : "detached", src, lit ? "lit" : "live");
++				WRITE_ONCE(dv_plugout_src, src);
++				DRM_INFO("dv_predict: plug-out target %d src %d, sink %s, latch %d (%s)\n",
++					 get_amdv_target_mode(), get_amdv_src_format(VD1_PATH),
++					 sink ? "attached" : "detached", src, lit ? "lit" : "live");
++			}
  			drm_mode_config_helper_suspend(drm);
 +		}
  	}
