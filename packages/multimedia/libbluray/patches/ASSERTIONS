@@ -27,6 +27,7 @@ src/libbluray/bluray.c:_init_el_recover(st, st->clip->start_pkt);:1
 src/libbluray/bluray.c:_clip_dv_el_pid(st->clip));:1
 src/libbluray/decoders/m2ts_filter.c:if (el_pid > HDMV_PID_VIDEO + num_video - 1 && el_pid < HDMV_PID_AUDIO_FIRST) {:1
 src/libbluray/bluray.c:return (uint64_t)clip_pkt * 192;:1
+src/libbluray/bluray.c:pkt[4 + 1] = 0x1f;:1
 src/libbluray/decoders/m2ts_filter.c:num_pg + 2, sizeof(uint16_t));:2
 # 05 selectLanguage returns on success
 src/libbluray/bdj/java/org/videolan/media/content/playlist/StreamControl.java:                    return;:1
@@ -100,6 +101,29 @@ src/libbluray/bluray.c:entries[count].pts45      = bd->bdj_pt_queue[idx].pts45;:
 src/libbluray/bluray.c:bd->bdj_pt_reader_clip = 1;:2
 src/libbluray/bluray.c:bd->bdj_pt_queue[idx].pts45      = clip->in_time;:1
 
+# 22 disc clock on the timeline (one needle per touched file)
+src/libbluray/bdj/bdj.c:_bdj_set_property(env, "bluray.disctime.off", off ? "true" : "false");:1
+src/libbluray/bdj/java/javax/media/SystemTimeBase.java:return Libbluray.discTimeNanos();:1
+src/libbluray/bdj/java/javax/tv/util/TVTimerImpl.java:private Hashtable scheduledTasks = new Hashtable(); // TVTimerSpec -> TimerTask or DiscTimerTask:1
+src/libbluray/bdj/java/org/bluray/ui/ImageFrameAccurateAnimation.java:DiscTime.sleep(40); // disc time (phase 5); Thread.sleep when off:1
+src/libbluray/bdj/java/org/dvb/event/EventManager.java:UserEvent ue = new UserEvent(this, 1, type, keyCode, modifiers, DiscTime.currentTimeMillis());:1
+src/libbluray/bdj/java/org/dvb/lang/DVBClassLoader.java:protected Package definePkg(String name, String specTitle, String specVersion, String specVendor,:1
+src/libbluray/bdj/java/org/videolan/BDJClassLoader.java:return definePackage(name, specTitle, specVersion, specVendor, implTitle, implVersion, implVendor, sealBase);:1
+src/libbluray/bdj/java/org/videolan/BDJXletContext.java:DiscClassPatcher discPatcher = DiscClassPatcher.create();:1
+src/libbluray/bdj/java/org/videolan/DiscClassDefiner.java:abstract class DiscClassDefiner:1
+src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java:Result(int kind, byte[] bytes, boolean timerRemapped, boolean debugDropped, int[] counts, Throwable error) {:1
+src/libbluray/bdj/java/org/videolan/DiscTime.java:static final int D_TIMER_FROZEN_RECHECKS     = 10; /* DiscTimer queue waits that found disc time frozen */:1
+src/libbluray/bdj/java/org/videolan/DiscTimer.java:thread = new TimerThread(Thread.currentThread().getThreadGroup(), name, queue, wallClock);:1
+src/libbluray/bdj/java/org/videolan/DiscTimerTask.java:public abstract class DiscTimerTask implements Runnable {:1
+src/libbluray/bdj/java/org/videolan/Libbluray.java:return "true".equals(System.getProperty("bluray.disctime.off"));:1
+src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:baseTime -= Libbluray.discTimeNanos() - Libbluray.discTimeAt(startNs);:1
+src/libbluray/bdj/native/org_videolan_Libbluray.c:JNIEXPORT jlong JNICALL Java_org_videolan_Libbluray_discTimeMillisN(JNIEnv * env,:1
+src/libbluray/bdj/native/org_videolan_Libbluray.h:JNIEXPORT jlong JNICALL Java_org_videolan_Libbluray_discTimeMillisN:1
+src/libbluray/bluray.c:BD_DEBUG(DBG_BLURAY | DBG_CRIT, "Can't change disc time off during playback\n");:1
+src/libbluray/bluray.h:BD_PUBLIC void     bd_disc_clock_set(int running, int64_t at_mono_ns);:1
+src/libbluray/decoders/graphics_controller.c:gc->user_timeout += disc_time_90k();:1
+src/util/time.c:uint64_t disc_time_90k(void):1
+src/util/time.h:BD_PRIVATE uint64_t disc_time_90k(void);                    /* disc time, 90 kHz (bd_get_scr() when off) */:1
 # 23 bdj: an Ixc call into a callee destroyed during the call fails fast
 src/libbluray/bdj/java/org/videolan/IxcRegistryImpl.java:if (callee.isReleased() || callee.getXletEnds() != calleeEnds) {:1
 src/libbluray/bdj/java/org/videolan/IxcRegistryImpl.java:invoke(): callee destroyed during remote execution, call abandoned:1
@@ -152,6 +176,7 @@ src/libbluray/bluray.c:bd->s_pos -= (uint64_t)back * 192;:1
 src/libbluray/bluray.c:nav_clip_packet_search(clip, clip_pkt, &found_pkt, &clip_time);:1
 src/libbluray/bluray.c:bd->s_pos_seek = back ? bd->s_pos : 0;:1
 src/libbluray/bluray.c:SPN(_s_pos_presented(bd)):2
+src/libbluray/bluray.c:if (back > title_pkt):1
 # 21 clip switch: title position from the clip layout (EL recovery rewind at a non-seamless entry)
 src/libbluray/bluray.c:static void _s_pos_at_clip_start(BLURAY *bd, BD_STREAM *st):1
 src/libbluray/bluray.c:_s_pos_at_clip_start(bd, st);:2
@@ -191,3 +216,9 @@ src/libbluray/bdj/java/org/havi/ui/HBackgroundDevice.java:int s = hbcta[j].match
 src/libbluray/bdj/java/org/havi/ui/HGraphicsDevice.java:isCurrentSize(hgcArray:2
 # 50 (22, Java): preferred properties count in the match score
 src/libbluray/bdj/java/org/havi/ui/HScreenConfigTemplate.java:return supported ? 0 : 1;:1
+# 52 (Java): listener registrations dropped when the disc is closed
+src/libbluray/bdj/java/org/videolan/BDJListeners.java:private static final Map allLists = Collections.synchronizedMap(new WeakHashMap());:1
+src/libbluray/bdj/java/org/videolan/Libbluray.java:BDJListeners.shutdown();:1
+# 53 (Java): user preference listeners dropped when the disc is closed
+src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java:if (org.videolan.BDJXletContext.getCurrentContext() != null) {:1
+src/libbluray/bdj/java/org/videolan/Libbluray.java:org.dvb.user.UserPreferenceManager.shutdown();:1

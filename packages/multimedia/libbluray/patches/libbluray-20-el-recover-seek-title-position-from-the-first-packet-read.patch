@@ -75,7 +75,7 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
 +        result = (int64_t)bd->s_pos;
 +
 +        /* The EL recovery reads from up to EL_RECOVER_MAX_PKTS before the
-+         * target (within this playitem, as natural playback does), and every
++         * target (before the playitem's start too, as at a natural entry), and every
 +         * byte read counts on from the first: the title position is that
 +         * packet's. Taken as the target's, every later byte ran ahead of the
 +         * title layout by the rewind, a different amount after each seek.
@@ -84,9 +84,9 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
 +        {
 +            const uint32_t read_pkt = SPN(bd->st0.clip_pos);
 +            uint32_t back = clip_pkt > read_pkt ? clip_pkt - read_pkt : 0;
-+            const uint32_t in_item = clip_pkt >= clip->start_pkt ? clip_pkt - clip->start_pkt : 0;
-+            if (back > in_item)
-+                back = in_item;
++            /* below the title's start only, as patch 21 at a clip switch */
++            if (back > title_pkt)
++                back = title_pkt;
 +            bd->s_pos_seek = back ? bd->s_pos : 0;
 +            bd->s_pos -= (uint64_t)back * 192;
 +        }

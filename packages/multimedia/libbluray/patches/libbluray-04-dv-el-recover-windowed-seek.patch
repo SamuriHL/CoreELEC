@@ -131,9 +131,9 @@ pass, as before, and the player's DTS pairing drops them.
 +                            break;
 +                        }
 +                        if (TS_PID(pkt) > HDMV_PID_PCR && TS_PID(pkt) != st->el_recover_pid) {
-+                            /* set pid to 0x1fff (padding) */
++                            /* set pid to 0x1fff (padding), not a PES start */
 +                            pkt[4 + 2] = 0xff;
-+                            pkt[4 + 1] |= 0x1f;
++                            pkt[4 + 1] = 0x1f;
 +                        }
 +                    }
 +                }
