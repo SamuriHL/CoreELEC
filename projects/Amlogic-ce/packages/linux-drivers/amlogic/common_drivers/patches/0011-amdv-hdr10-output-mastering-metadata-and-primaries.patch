@@ -52,7 +52,10 @@ the substitution actually fired:
   is a GUI frame advertising "mastered at our target, content light level
   unknown". This fork has prior HDR10 GUI brightness faults; that path stays out
   of scope.
-- tgt_max != max_lum, i.e. the substitution changes something. The default table
+- tgt_max < max_lum, i.e. the DM compressed (12-12: was != max_lum, which also
+  raised the quoted peak for a target above the source, e.g. 1000 -> 2485 on the
+  G6, and wiped MaxCLL: a dimmer picture on a sink tone-mapping by it).
+  Originally: the substitution changes something. The default table
   entry is 1000 nits and 1000-nit masters are the common case - including the
   title measured above - so without this the luminance is rewritten 1000 -> 1000
   while MaxCLL/MaxFALL are wiped, moving the sink's roll-off knee (LG, DTM off,
@@ -284,14 +287,14 @@ not credit a picture change to this hunk.
 +			 * target, light level unknown". This fork has a history
 +			 * of HDR10 GUI brightness faults; keep them out of it.
 +			 *
-+			 * tgt_max != max_lum: only substitute when it CHANGES
-+			 * something. The default table entry is 1000 nits and
-+			 * 1000-nit masters are the common case, so without this
-+			 * the luminance is rewritten 1000 -> 1000 while
-+			 * MaxCLL/MaxFALL below get wiped - moving the sink's
-+			 * roll-off knee (LG, DTM off, min(mastering, MaxCLL))
-+			 * from the real MaxCLL up to the mastering value for no
-+			 * corrective benefit at all.
++			 * tgt_max < max_lum: only when the DM COMPRESSED. A
++			 * target at or above the source peak maps nothing down,
++			 * so the source's values stay true; substituting would
++			 * raise the quoted peak (1000 -> 2485 on the G6) and wipe
++			 * MaxCLL, moving the sink's roll-off knee (LG, DTM off,
++			 * min(mastering, MaxCLL)) from the real MaxCLL up to our
++			 * target: a dimmer, flatter picture (12-12 review). Equal
++			 * values change nothing either.
 +			 */
 +			bool mapped = (multi_dv_mode ?
 +				!m_dovi_setting.dovi2hdr10_nomapping :
@@ -300,7 +303,7 @@ not credit a picture change to this hunk.
 +				 src_format == FORMAT_HDR10);
 +
 +			if (mapped && tgt_max && tgt_max <= 0xffff &&
-+			    tgt_max != max_lum) {
++			    tgt_max < max_lum) {
 +				max_lum = tgt_max;
 +				/* Both endpoints must describe the SAME volume.
 +				 * Leaving the source's min beside our max is a
