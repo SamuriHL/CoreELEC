@@ -69,7 +69,7 @@ sound/soc/amlogic/auge/tdm.c:snd_ctl_remove(card,:1
 drivers/media/enhancement/amdolby_vision/amdv.c:amdv_out_target_max_nits:2
 # The substitution must stay guarded on actually changing something, or the
 # MaxCLL/MaxFALL zeroing moves a sink's roll-off knee for no benefit.
-drivers/media/enhancement/amdolby_vision/amdv.c:tgt_max != max_lum:2
+drivers/media/enhancement/amdolby_vision/amdv.c:tgt_max < max_lum:2
 drivers/media/enhancement/amdolby_vision/amdv.c:min_lum = (tgt_min && tgt_min <= 0xffff) ? tgt_min : 0;:1
 
 # --- 0008: the LLDV cap must stay gated on DV OUTPUT, not the LL policy alone --
