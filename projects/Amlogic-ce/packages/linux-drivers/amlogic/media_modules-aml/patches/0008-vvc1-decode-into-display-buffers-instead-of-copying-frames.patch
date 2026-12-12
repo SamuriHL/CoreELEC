@@ -249,7 +249,17 @@ so moving pictures showed stale blocks. Interlaced kept the 4 slots.
  				}
  
  				if (show) {
-@@ -1246,6 +1309,8 @@
+@@ -1232,6 +1295,9 @@
+ 				while (kfifo_len(&newframe_q) < 2 &&
+ 					!is_reset && !is_irq_cancel)
+ 					msleep(wait_time);
++				/* cancelled: the reset drops the skips not taken */
++				if (kfifo_len(&newframe_q) < 2)
++					break;
+ 				if (hw->refs[1] != -1)
+ 					vvc1_skipped_picture(hw);
+ 			}
+@@ -1246,6 +1312,8 @@
  			vdec_count_info(gvs, 0, offset);
  	}
  
@@ -258,7 +268,7 @@ so moving pictures showed stale blocks. Interlaced kept the 4 slots.
  	ret = vvc1_config_buf(hw);
  	if (ret != 0) {
  		do {
-@@ -1298,62 +1363,14 @@
+@@ -1298,62 +1366,14 @@
  {
  	struct vframe_s *vf;
  
@@ -322,7 +332,7 @@ so moving pictures showed stale blocks. Interlaced kept the 4 slots.
  	kfifo_put(&recycle_q, (const struct vframe_s *)vf);
  }
  
-@@ -1378,7 +1395,10 @@
+@@ -1378,7 +1398,10 @@
  	if (type & VFRAME_EVENT_RECEIVER_RESET) {
  		unsigned long flags;
  
@@ -333,7 +343,7 @@ so moving pictures showed stale blocks. Interlaced kept the 4 slots.
  #ifndef CONFIG_AMLOGIC_POST_PROCESS_MANAGER
  		vf_light_unreg_provider(&vvc1_vf_prov);
  #endif
-@@ -1668,6 +1688,7 @@
+@@ -1668,6 +1691,7 @@
  	r = vvc1_canvas_init();
  
  	/* index v << 16 | u << 8 | y */
@@ -341,17 +351,19 @@ so moving pictures showed stale blocks. Interlaced kept the 4 slots.
  #ifdef NV21
  	WRITE_VREG(AV_SCRATCH_0, index2canvas(0));
  	WRITE_VREG(AV_SCRATCH_1, index2canvas(1));
-@@ -1755,6 +1776,8 @@
+@@ -1755,6 +1779,10 @@
  #endif
  
  	memset(&frm, 0, sizeof(frm));
 +	/* vvc1_prot_init() writes VC1_BUFFERIN = 0 after this */
 +	hw->release_mask = 0;
++	/* skips not taken yet go with the reset, as the target does */
++	hw->skip_pending = 0;
  
  	if (!is_reset) {
  		hw->refs[0] = -1;
-@@ -1763,18 +1786,17 @@
- 		hw->skip_pending = 0;
+@@ -1763,18 +1791,16 @@
+-		hw->skip_pending = 0;
  		hw->anchors_decoded = 0;
  		hw->throw_pb_flag = 1;
 -		hw->vf_buf_num_used = DECODE_BUFFER_NUM_MAX;
@@ -375,7 +387,7 @@ so moving pictures showed stale blocks. Interlaced kept the 4 slots.
  
  		INIT_KFIFO(display_q);
  		INIT_KFIFO(recycle_q);
-@@ -1783,10 +1805,15 @@
+@@ -1783,10 +1809,15 @@
  			const struct vframe_s *vf;
  
  			vf = &vfpool[i];
@@ -392,7 +404,7 @@ so moving pictures showed stale blocks. Interlaced kept the 4 slots.
  	}
  
  	if (mm_blk_handle) {
-@@ -1835,7 +1862,9 @@
+@@ -1835,7 +1866,9 @@
  {
  	vc1_print(0, VC1_DEBUG_DETAIL,"%s \n", __func__);
  
@@ -402,7 +414,7 @@ so moving pictures showed stale blocks. Interlaced kept the 4 slots.
  	msleep(20);
  #ifdef CONFIG_AMLOGIC_POST_PROCESS_MANAGER
  	vvc1_ppmgr_reset();
-@@ -1851,6 +1880,7 @@
+@@ -1851,6 +1884,7 @@
  static void vvc1_put_timer_func(struct timer_list *timer)
  {
  	struct vdec_vc1_hw_s *hw = &vc1_hw;
@@ -410,7 +422,7 @@ so moving pictures showed stale blocks. Interlaced kept the 4 slots.
  
  	if (READ_VREG(VC1_SOS_COUNT) > 10)
  		schedule_work(&error_wd_work);
-@@ -1861,12 +1891,14 @@
+@@ -1861,12 +1895,14 @@
  		struct vframe_s *vf;
  
  		if (kfifo_get(&recycle_q, &vf)) {

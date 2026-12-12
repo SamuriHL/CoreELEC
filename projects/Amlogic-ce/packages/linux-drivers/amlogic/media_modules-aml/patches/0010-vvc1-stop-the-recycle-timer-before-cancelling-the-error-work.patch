@@ -1,0 +1,41 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sat, 12 Dec 2026 09:00:00 -0500
+Subject: [PATCH] vvc1: stop the recycle timer before cancelling the error work
+
+amvdec_vc1_remove() cancelled error_wd_work first and stopped the recycle
+timer later, after amvdec_stop() and the IRQ free. In between, the timer
+could run again and, with VC1_SOS_COUNT above 10 (a stream in error at
+stop), queue error_do_work() once more. That work then restarts the core,
+frees and reallocates the bmmu box (racing remove's own free) and
+re-registers the vframe provider after remove unregistered it.
+
+The timer is the only producer of error_wd_work: stop it first, then
+cancel the work.
+---
+--- a/drivers/frame_provider/decoder/vc1/vvc1.c
++++ b/drivers/frame_provider/decoder/vc1/vvc1.c
+@@ -2062,6 +2062,12 @@
+ 
+ static int amvdec_vc1_remove(struct platform_device *pdev)
+ {
++	/* the timer queues error_wd_work: stop it before the work is cancelled */
++	if (stat & STAT_TIMER_ARM) {
++		del_timer_sync(&recycle_timer);
++		stat &= ~STAT_TIMER_ARM;
++	}
++
+ 	cancel_work_sync(&error_wd_work);
+ 	vc1_print(0, VC1_DEBUG_DETAIL,"%s \n", __func__);
+ 	if (stat & STAT_VDEC_RUN) {
+@@ -2075,11 +2081,6 @@
+ 		stat &= ~STAT_ISR_REG;
+ 	}
+ 
+-	if (stat & STAT_TIMER_ARM) {
+-		del_timer_sync(&recycle_timer);
+-		stat &= ~STAT_TIMER_ARM;
+-	}
+-
+ 	cancel_work_sync(&set_clk_work);
+ 	if (stat & STAT_VF_HOOK) {
+ 		if (!is_reset)

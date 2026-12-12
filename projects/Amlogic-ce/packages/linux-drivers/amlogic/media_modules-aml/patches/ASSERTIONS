@@ -62,7 +62,7 @@ drivers/frame_provider/decoder/vc1/vvc1.c:vvc1_unbind_slot(:4
 drivers/frame_provider/decoder/vc1/vvc1.c:vvc1_unbind_slot(hw, hw->decoding_index);:2
 drivers/frame_provider/decoder/vc1/vvc1.c:vf->index >= DECODE_BUFFER_NUM_MAX:0
 drivers/frame_provider/decoder/vc1/vvc1.c:hw->vfbuf_use[buffer_index] += decode_order ? 1 : 2;:1
-drivers/frame_provider/decoder/vc1/vvc1.c:if (kfifo_len(&newframe_q) < 2):1
+drivers/frame_provider/decoder/vc1/vvc1.c:if (kfifo_len(&newframe_q) < 2):2
 drivers/frame_provider/decoder/vc1/vvc1.c:hw->slot_buf[hw->pics[hw->decoding_index].slot] = -1;:1
 drivers/frame_provider/decoder/vc1/vvc1.c:spin_lock_irqsave(&lock, flags);:5
 drivers/frame_provider/decoder/vc1/vvc1.c:vdec_sync_irq(VDEC_IRQ_1);:2
@@ -71,3 +71,8 @@ drivers/frame_provider/decoder/vc1/vvc1.c:if (hw->buf_use[vf->index] > 0):1
 # upstream 7a657e48 (matthane): the vld units drain at the stop, before the dmc port-off; 0009 keeps the reopen reset
 drivers/frame_provider/decoder/utils/vdec.c:			amvdec_disable();:1
 drivers/frame_provider/decoder/utils/amvdec.c:while (READ_VREG(MCW_DBLK_WRRSP_CNT) & (0xfff << 16)) {:1
+# 0008 (review 12-12 #11): the skip loop stops short of free buffers; a reset drops pending skips
+drivers/frame_provider/decoder/vc1/vvc1.c:/* cancelled: the reset drops the skips not taken */:1
+drivers/frame_provider/decoder/vc1/vvc1.c:hw->skip_pending = 0;:1
+# 0010: the recycle timer stops before the error work is cancelled
+drivers/frame_provider/decoder/vc1/vvc1.c:/* the timer queues error_wd_work: stop it before the work is cancelled */:1
