@@ -24,3 +24,8 @@ fi
 if [ "${OPENGL_SUPPORT}" = "yes" ]; then
   PKG_DEPENDS_TARGET+=" ${OPENGL}"
 fi
+
+pre_configure_target() {
+  # for CE
+  PKG_CMAKE_OPTS_TARGET="-DOPENGL_USE_EGL=ON"
+}
