@@ -27,7 +27,9 @@ back instead of assumed; the core3 chroma fix only on the library's
 neutral 0x800 offsets (else the library's way, logged once). Gate:
 G12B, video priority, IPT tunnel, operate_mode 0, no LL/diag/cert/
 bypass flags. Other SoCs, player-led, HDR10/SDR/VS10 outputs and the
-HDMI-in branch: unchanged (bookkeeping only, no register differs).
+HDMI-in branch: unchanged (off G12B no snapshot is even taken; on
+G12B outside display-led no register differs). DV off restores the
+library's values into new_m_dovi_setting before dropping the snapshot.
 The PR's tools/test-dv-*.py harnesses are left out: no such harness
 here. dv_source_transport.h is the PR's original work on the GPL
 host-side registers and the ETSI GS CCM 001 header.
@@ -291,10 +293,10 @@ index fe9b1cd..997c5e4 100644
  			VSYNC_WR_DV_REG(VIU_SW_RESET, 3 << 9);
 diff --git a/drivers/media/enhancement/amdolby_vision/dv_source_transport.h b/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
 new file mode 100644
-index 0000000..ba9db0a
+index 0000000..92406e0
 --- /dev/null
 +++ b/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,456 @@
 +/* SPDX-License-Identifier: GPL-2.0 */
 +#ifndef DV_SOURCE_TRANSPORT_H
 +#define DV_SOURCE_TRANSPORT_H
@@ -630,20 +632,6 @@ index 0000000..ba9db0a
 +	dv_apply_black(dv_pending_black_ycc);
 +}
 +
-+/* Dolby Vision goes off: the library and core2 start over. */
-+void dv_output_disabled(void)
-+{
-+	dv_lib_patched = false;
-+	dv_lib_lut2_valid = false;
-+	dv_lib_lut2_kept = false;
-+	dv_lib_offset_logged = false;
-+	dv_pending_output = DV_OUT_LIB;
-+	dv_applied_output = DV_OUT_LIB;
-+	dv_pending_black_ycc = false;
-+	WRITE_ONCE(xbmc_dv_source_applied, false);
-+	dv_apply_black(false);
-+}
-+
 +/*
 + * The library may leave registers alone that it has not changed: give it its
 + * own values back before it runs.
@@ -660,6 +648,24 @@ index 0000000..ba9db0a
 +		setting->dm_lut2 = dv_lib_lut2;
 +}
 +
++/* Dolby Vision goes off: the library and core2 start over. new_m_dovi_setting
++ * is never cleared, so it gets the library's own values back first: the next
++ * session must not take patched curves or offsets for the library's.
++ */
++void dv_output_disabled(void)
++{
++	dv_lib_restore(&new_m_dovi_setting);
++	dv_lib_patched = false;
++	dv_lib_lut2_valid = false;
++	dv_lib_lut2_kept = false;
++	dv_lib_offset_logged = false;
++	dv_pending_output = DV_OUT_LIB;
++	dv_applied_output = DV_OUT_LIB;
++	dv_pending_black_ycc = false;
++	WRITE_ONCE(xbmc_dv_source_applied, false);
++	dv_apply_black(false);
++}
++
 +/*
 + * After the library filled the setting. film is the source metadata header when
 + * the output may carry the film's format, else NULL; lib is the library's.
@@ -668,10 +674,17 @@ index 0000000..ba9db0a
 +static bool dv_lib_patch(struct m_dovi_setting_s *setting, const u8 *film,
 +			 const u8 *lib, bool display_led, int flag)
 +{
-+	struct dm_reg_ipcore2 reg2 = setting->dm_reg2;
++	struct dm_reg_ipcore2 reg2;
 +	bool was_patched = dv_lib_patched;
 +	s64 white = 0;
 +
++	/* G12B only: elsewhere no snapshot either, the release's path */
++	if (!is_meson_g12b_cpu()) {
++		dv_pending_output = DV_OUT_LIB;
++		dv_pending_black_ycc = false;
++		return false;
++	}
++	reg2 = setting->dm_reg2;
 +	dv_lib_patched = display_led;
 +	dv_pending_output = DV_OUT_LIB;
 +	dv_pending_black_ycc = false;

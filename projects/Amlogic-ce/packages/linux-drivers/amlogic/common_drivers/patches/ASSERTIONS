@@ -399,3 +399,6 @@ drivers/media/enhancement/amdolby_vision/amdv_hw.c:dv_pending_output != DV_OUT_F
 drivers/media/enhancement/amdolby_vision/amdv_hw.c:dv_src_output_applied();:1
 drivers/media/enhancement/amdolby_vision/amdv_hw.c:dv_output_disabled();:1
 drivers/media/enhancement/amdolby_vision/amdv.h:enum dv_output { DV_OUT_LIB, DV_OUT_CORRECTED, DV_OUT_FILM };:1
+# 0050 review M1/L1: DV off restores the library's values; no snapshot off G12B
+drivers/media/enhancement/amdolby_vision/dv_source_transport.h:dv_lib_restore(&new_m_dovi_setting);:1
+drivers/media/enhancement/amdolby_vision/dv_source_transport.h:if (!is_meson_g12b_cpu()) {:1
