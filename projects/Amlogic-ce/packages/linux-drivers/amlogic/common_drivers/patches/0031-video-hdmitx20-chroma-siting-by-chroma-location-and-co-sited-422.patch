@@ -32,11 +32,13 @@ The G12B VPU->HDMI bridge decimates 4:4:4 to 4:2:2 by averaging pixel
 pairs, half a pixel right of the co-sited position CTA-861 defines and,
 for bilinear-upsampled MIF video, 0.75 C0 + 0.25 C1 instead of C0.
 hdmitx_422_cosited takes the even pixel: 0 average, 1 G12B (default),
-2 any chip; writing it applies at once while the output is 4:2:2.
+2 any chip. A write takes effect at the next mode set or HDR CSC switch
+to 4:2:2, not at once: VPU_HDMI_FMT_CTRL has no lock, and a sysfs
+writer would be a third unlocked read-modify-write beside those two.
 ---
  drivers/media/video_sink/video_hw.c         | 137 ++++++++++++++++++++
- drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c |  49 +++++++
- 2 files changed, 186 insertions(+)
+ drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c |  35 +++++
+ 2 files changed, 172 insertions(+)
 
 diff --git a/drivers/media/video_sink/video_hw.c b/drivers/media/video_sink/video_hw.c
 index 5c8fccc..9ad3660 100644
@@ -232,7 +234,7 @@ diff --git a/drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c b/drivers/media/vout/hd
 index 3d20234..93ba792 100644
 --- a/drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c
 +++ b/drivers/media/vout/hdmitx20/hw/hdmi_tx_hw.c
-@@ -123,6 +123,53 @@ static int hdmitx_set_audmode(struct hdmitx_hw_common *tx_hw,
+@@ -123,6 +123,39 @@ static int hdmitx_set_audmode(struct hdmitx_hw_common *tx_hw,
  static int hdmitx_setupirq(struct hdmitx_hw_common *tx_hw);
  static void hdmitx_debug(struct hdmitx_hw_common *tx_hw, const char *buf);
  static void hdmitx_uninit(struct hdmitx_hw_common *tx_hw);
@@ -248,7 +250,9 @@ index 3d20234..93ba792 100644
 + * hdmitx_422_cosited: 0 = stock average; 1 = even pixel on validated chips
 + * (G12B); 2 = even pixel on any chip. Applied wherever the bridge is set to
 + * convert to 4:2:2 (mode set, and the HDR CSC switch from 444/RGB to
-+ * Y422 12-bit, which leaves fmt_para.cs unchanged), and at once when written.
++ * Y422 12-bit, which leaves fmt_para.cs unchanged). A write takes effect at
++ * the next of those: the register has no lock, and those writers run from the
++ * mode set and the HDR packet path, so a sysfs write must not be a third.
 + */
 +static uint hdmitx_422_cosited = 1;
 +
@@ -265,28 +269,12 @@ index 3d20234..93ba792 100644
 +	hd_set_reg_bits(P_VPU_HDMI_FMT_CTRL, cosited ? 0 : 2, 2, 2);
 +}
 +
-+static int hdmitx_422_cosited_set(const char *val,
-+				  const struct kernel_param *kp)
-+{
-+	int ret = param_set_uint(val, kp);
-+
-+	if (!ret)
-+		hdmitx_apply_422_dnsmp();
-+	return ret;
-+}
-+
-+static const struct kernel_param_ops hdmitx_422_cosited_ops = {
-+	.set = hdmitx_422_cosited_set,
-+	.get = param_get_uint,
-+};
-+
-+module_param_cb(hdmitx_422_cosited, &hdmitx_422_cosited_ops,
-+		&hdmitx_422_cosited, 0664);
++module_param(hdmitx_422_cosited, uint, 0664);
 +MODULE_PARM_DESC(hdmitx_422_cosited, "\n 4:2:2 chroma: 0 average, 1 even pixel on g12b, 2 any chip\n");
  static int hdmitx_cntl(struct hdmitx_hw_common *hdmitx_hw_common,
  		unsigned int cmd, unsigned int argv);
  static int hdmitx_cntl_ddc(struct hdmitx_hw_common *tx_hw,
-@@ -2273,6 +2320,7 @@ void hdmitx_set_enc_hw(struct hdmitx_dev *hdev)
+@@ -2273,6 +2306,7 @@ void hdmitx_set_enc_hw(struct hdmitx_dev *hdev)
  	if (para->cs == HDMI_COLORSPACE_YUV422) {
  		hd_set_reg_bits(P_VPU_HDMI_FMT_CTRL, 1, 0, 2);
  		hd_set_reg_bits(P_VPU_HDMI_SETTING, 0, 4, 4);
@@ -294,7 +282,7 @@ index 3d20234..93ba792 100644
  	}
  
  	switch (para->vic) {
-@@ -6923,6 +6971,7 @@ void hdmitx20_color_convert(u32 output_color_format)
+@@ -6923,6 +6957,7 @@ void hdmitx20_color_convert(u32 output_color_format)
  
  		/* 2.1 encp no conversion HDMI format */
  		hd_set_reg_bits(P_VPU_HDMI_FMT_CTRL, 1, 0, 2);
