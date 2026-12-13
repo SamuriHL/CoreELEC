@@ -225,3 +225,8 @@ src/libbluray/bdj/java/org/videolan/Libbluray.java:org.dvb.user.UserPreferenceMa
 # 54 (Java): a deferred start ends at its release, not at a timer
 src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:PENDING_START_LIMIT_MS:0
 src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:no wall-clock limit of its own: the player releases every start:1
+# 55 a seek drops held marks / end never presented; the seek's chapter is
+#    released with it (13's "_bdj_pt_release(bd, " stays 9: one moved)
+src/libbluray/bluray.c:static void _bdj_pt_release_at_seek(BLURAY *bd):1
+src/libbluray/bluray.c:_bdj_pt_release_at_seek(bd);:1
+src/libbluray/bluray.c:_bdj_pt_release(bd, bd->bdj_pt_seq, 0);:1

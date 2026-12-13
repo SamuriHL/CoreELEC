@@ -1,0 +1,83 @@
+From 34a2d34c7721114279ca346d9b46b047f9872fac Mon Sep 17 00:00:00 2001
+From: SamuriHL <samurihl@msn.com>
+Date: Sat, 12 Dec 2026 09:04:17 -0500
+Subject: [PATCH] bdj: a seek drops the held marks and end the picture never
+ reached
+
+Patch 13 delivers everything held at a seek. The marks and the end of the
+playlist among them are positions the reader passed but the picture never
+reached: a backward seek near a playlist's end raised EndOfMedia for a
+position never shown (BDHandler stops the player). They are dropped now:
+a forward seek skips them as it skips the marks it jumps over, a backward
+one reaches them again (patch 44 re-arms the end).
+
+The chapter the seek lands in (written by _find_next_playmark after the
+SEEK event) was held to the first picture while the seek's time and
+playitem were delivered: it is released with them.
+---
+ src/libbluray/bluray.c | 34 ++++++++++++++++++++++++++++++++--
+ 1 file changed, 32 insertions(+), 2 deletions(-)
+
+diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
+index 6489d89..409e5f6 100644
+--- a/src/libbluray/bluray.c
++++ b/src/libbluray/bluray.c
+@@ -1728,6 +1728,30 @@ static void _bdj_pt_release(BLURAY *bd, uint32_t upto, int all)
+     }
+ }
+ 
++/* A seek: the marks and the end of the playlist the reader passed but the
++ * picture never reached did not happen (a forward seek skips them as it
++ * skips the marks it jumps over; a backward one reaches them again, and the
++ * seek re-arms the end, patch 44). Delivered, a backward seek near the end
++ * raises EndOfMedia for a position never shown. Everything else held is
++ * state the seek's own PSR writes supersede: delivered in order, as before. */
++static void _bdj_pt_release_at_seek(BLURAY *bd)
++{
++    const unsigned size = sizeof(bd->bdj_pt_queue) / sizeof(bd->bdj_pt_queue[0]);
++    while (bd->bdj_pt_count > 0) {
++        unsigned idx = bd->bdj_pt_head;
++        bd->bdj_pt_head = (bd->bdj_pt_head + 1) % size;
++        bd->bdj_pt_count--;
++        if (!bd->bdj_pt_queue[idx].is_time &&
++            (bd->bdj_pt_queue[idx].ev == BDJ_EVENT_MARK ||
++             bd->bdj_pt_queue[idx].ev == BDJ_EVENT_END_OF_PLAYLIST)) {
++            BD_DEBUG(DBG_BLURAY, "BD-J presentation timing: seek drops held event %u (%u), never presented\n",
++                     bd->bdj_pt_queue[idx].ev, bd->bdj_pt_queue[idx].param);
++            continue;
++        }
++        _bdj_pt_deliver(bd, idx);
++    }
++}
++
+ static void _bdj_pt_push(BLURAY *bd, int is_time, uint32_t ev, uint32_t param, uint64_t title_time)
+ {
+     const unsigned size = sizeof(bd->bdj_pt_queue) / sizeof(bd->bdj_pt_queue[0]);
+@@ -1812,9 +1836,10 @@ static int _bdj_event(BLURAY *bd, unsigned ev, unsigned param)
+                 case BDJ_EVENT_END_OF_PLAYLIST:
+                     _bdj_pt_push(bd, 0, ev, param, 0);
+                     return 0;
+-                /* a seek re-anchors everything: what was held is history */
++                /* a seek re-anchors everything: what was held is history,
++                 * except what the picture never reached */
+                 case BDJ_EVENT_SEEK:
+-                    _bdj_pt_release(bd, 0, 1);
++                    _bdj_pt_release_at_seek(bd);
+                     break;
+                 default:
+                     break;
+@@ -2103,6 +2128,11 @@ static int64_t _seek_internal(BLURAY *bd,
+ 
+         /* playmark tracking */
+         _find_next_playmark(bd);
++        /* the chapter the seek lands in is the seek's, as its time and
++         * playitem (released by the SEEK above): not held to the picture */
++        if (_bdj_pt_active(bd) && bd->bdj_pt_count > 0) {
++            _bdj_pt_release(bd, bd->bdj_pt_seq, 0);
++        }
+ 
+         /* reset PG decoder and controller */
+         if (bd->graphics_controller) {
+-- 
+2.43.0
+
