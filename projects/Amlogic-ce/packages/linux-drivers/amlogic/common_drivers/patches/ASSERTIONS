@@ -149,7 +149,7 @@ drivers/media/enhancement/amdolby_vision/amdv.c:if (!amdv_graphics_from_sink || 
 # 0016: OSD PQ passthrough - SDR_HDR on an OSD module becomes bypass with the
 # BT.2020 matrix, and a parameter change forces a csc re-process
 drivers/media/enhancement/amvecm/set_hdr2_v0.c:module_param(osd_pq_passthrough, uint, 0664);:1
-# (2 from 0044: its HLG bypass sets the same flag)
+# (2 from 0045: its HLG bypass sets the same flag)
 drivers/media/enhancement/amvecm/set_hdr2_v0.c:osd_pq_pass = true;:2
 drivers/media/enhancement/amvecm/set_hdr2_v0.c:rgb2ycbcr_ncl2020 : rgb2ycbcr_709;:1
 drivers/media/enhancement/amvecm/set_hdr2_v0.c:if ((hdr_process_select & HDR_BYPASS) && !osd_pq_pass):1
@@ -270,7 +270,7 @@ drivers/drm/meson_hdmi.c:	if (!dv_predict_soc()):1
 # --- 0029: amvecm-osd-pq-change-forces-process (phase 5 step 5.K, D-G2-7) ---
 # A changed osd_pq_passthrough counts as a cap change once per new value when knob_force_process=1 (default 0)
 drivers/media/enhancement/amvecm/amcsc.c:module_param(knob_force_process, uint, 0664);:1
-# (2 from 0044: the same block for osd_hlg_passthrough)
+# (2 from 0045: the same block for osd_hlg_passthrough)
 drivers/media/enhancement/amvecm/amcsc.c:if (knob_force_process && vd_path == VD1_PATH) {:2
 drivers/media/enhancement/amvecm/amcsc.c:} else if (osd_pq_now != forced_osd_pq) {:1
 
