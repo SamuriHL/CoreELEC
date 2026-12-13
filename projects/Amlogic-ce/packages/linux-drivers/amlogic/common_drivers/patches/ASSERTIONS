@@ -364,3 +364,13 @@ drivers/media/enhancement/amdolby_vision/amdv.c:return on < 0 ? is_meson_g12b_cp
 drivers/media/enhancement/amdolby_vision/amdv.c:el_vf = dvel_keyed_get(vf);:1
 drivers/media/enhancement/amdolby_vision/amdv.c:struct vframe_s *own = dvel_keyed_get(vf);:1
 drivers/media/enhancement/amdolby_vision/amdv.c:dvel_keyed_get(:3
+# 0047: the release's 0026 hifi_pll audio clocks on g12a/sm1/sc2 only (RC1 A1);
+# G12B keeps its MPLLs (0020/0021): its dtsi untouched (pristine 0 HIFI_PLL)
+arch/arm64/boot/dts/amlogic/coreelec_g12a_common.dtsi:CLKID_HIFI_PLL:6
+arch/arm64/boot/dts/amlogic/coreelec_sm1_common.dtsi:CLKID_HIFI_PLL:6
+arch/arm64/boot/dts/amlogic/coreelec_sc2_common.dtsi:CLKID_HIFI_PLL:6
+arch/arm64/boot/dts/amlogic/coreelec_g12b_common.dtsi:CLKID_HIFI_PLL:0
+# 0048: the release's 0027, gated off G12B/S6 by get_cpu_type()
+sound/soc/amlogic/auge/spdif.c:static bool spdif_keeps_shared_pll(void):1
+sound/soc/amlogic/auge/spdif.c:return cpu != MESON_CPU_MAJOR_ID_G12B && cpu != MESON_CPU_MAJOR_ID_S6;:1
+sound/soc/amlogic/auge/spdif.c:clk_is_match(p_spdif->sysclk, p_spdif->clk_src_cd)):1
