@@ -3,7 +3,8 @@ Date: Sun, 13 Dec 2026 15:00:00 -0500
 Subject: [PATCH] amdv: tier the DV fixes by SoC
 
 0050 acted on G12B only. xbmc_dv_fix_tier (RO), set at probe:
-2 tested (G12B): the offset fix is on by default.
+2 tested (G12B): the offset fix is on by default (as in 0050, a boot
+  option still wins; probe turns it off on any other tier).
 1 exposed (G12A, SM1, SC2, S4D, S7D, S6, T7 in STB mode): both fixes
   are off until Kodi turns them on.
 0 everything else (S5, T3X, TV SoCs, a T7 in TV mode, GXM, TXLX, TM2):
@@ -15,20 +16,23 @@ these SoCs. The fixes only change values those cores already get; on
 T7 core2c takes core2a's values every frame in the release too. S5 has
 four core3 slices and its post-blend colour elsewhere: tier 0. The SoC
 must be both the one the DV driver was probed for and the silicon
-(get_cpu_type(); get_cpu_major_id() says TL1 on G12B rev B). Moving S6
-to tier 2 is one line in dv_fix_tier().
+(get_cpu_type(); get_cpu_major_id() says TL1 on G12B rev B): CE's S4
+and S7 boxes probe DV as dolby_vision_sc2 and stay at tier 0 only by
+is_meson_sc2_cpu(). With both fixes off there is no snapshot and no
+reverse_dv_meta() either (a fix turned on while the library keeps its
+graphics curves waits for the next CHANGE_TC2). Moving S6 to tier 2 is
+one line in dv_fix_tier().
 ---
 diff --git a/drivers/media/enhancement/amdolby_vision/amdv.c b/drivers/media/enhancement/amdolby_vision/amdv.c
-index 6463fdf..2b352ce 100644
+index 6463fdf..38fe8c3 100644
 --- a/drivers/media/enhancement/amdolby_vision/amdv.c
 +++ b/drivers/media/enhancement/amdolby_vision/amdv.c
 @@ -319,9 +319,13 @@ MODULE_PARM_DESC(xbmc_dv_source_transport, "Send display-led native DV in the fi
  static bool xbmc_dv_source_applied;
  module_param(xbmc_dv_source_applied, bool, 0444);
  MODULE_PARM_DESC(xbmc_dv_source_applied, "The film's own colour format is on the output now");
--static bool xbmc_dv_offset_fix = true;
-+/* set at probe from the tier: on where tested, off where only exposed */
-+static bool xbmc_dv_offset_fix;
++/* on where tested (tier 2); probe turns it off on any other tier */
+ static bool xbmc_dv_offset_fix = true;
  module_param(xbmc_dv_offset_fix, bool, 0664);
  MODULE_PARM_DESC(xbmc_dv_offset_fix, "Correct the fixed code offset of display-led DV");
 +static int xbmc_dv_fix_tier;
@@ -37,31 +41,34 @@ index 6463fdf..2b352ce 100644
  
  #include "dv_source_transport.h"
  
-@@ -11940,8 +11944,10 @@ int amdv_control_path(struct vframe_s *vf, struct vframe_s *vf_2,
+@@ -11940,8 +11944,12 @@ int amdv_control_path(struct vframe_s *vf, struct vframe_s *vf_2,
  		    dolby_vision_ll_policy == DOLBY_VISION_LL_DISABLE) {
  			u8 *film = (u8 *)new_m_dovi_setting.input[0].in_md;
  			int film_size = new_m_dovi_setting.input[0].in_md_size;
 -			/* display-led in video priority on G12B, core3 in mode 5 */
 -			bool display_led = flag >= 0 && is_meson_g12b_cpu() &&
 +			/* display-led in video priority, core3 in mode 5, on a SoC
-+			 * the fixes may act on (dv_fix_tier)
++			 * the fixes may act on (dv_fix_tier), with one of them on
 +			 */
 +			bool display_led = flag >= 0 && dv_fix_active() &&
++				(READ_ONCE(xbmc_dv_offset_fix) ||
++				 READ_ONCE(xbmc_dv_source_transport)) &&
  				pri_mode == V_PRIORITY &&
  				dolby_vision_mode == AMDV_OUTPUT_MODE_IPT_TUNNEL &&
  				!get_operate_mode() &&
-@@ -18999,6 +19005,9 @@ static int amdolby_vision_probe(struct platform_device *pdev)
+@@ -18999,6 +19007,10 @@ static int amdolby_vision_probe(struct platform_device *pdev)
  		}
  	}
  	amdv_addr();
 +	xbmc_dv_fix_tier = dv_fix_tier();
-+	xbmc_dv_offset_fix = xbmc_dv_fix_tier == 2;
++	if (xbmc_dv_fix_tier != 2)
++		xbmc_dv_offset_fix = false;
 +	pr_info("amdv: DV fix tier %d\n", xbmc_dv_fix_tier);
  	amdv_init_receiver(pdev);
  	amdv_create_inst();
  	init_waitqueue_head(&devp->dv_queue);
 diff --git a/drivers/media/enhancement/amdolby_vision/dv_source_transport.h b/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
-index 92406e0..bfd53e3 100644
+index 92406e0..433bf71 100644
 --- a/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
 +++ b/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
 @@ -288,6 +288,39 @@ static void dv_src_lift_lut(u32 *tm_lut_i)
@@ -104,8 +111,12 @@ index 92406e0..bfd53e3 100644
  /*
   * Colour of the area without video, 8 bits each: 16 in YCC, as in the film.
   * The register is left as found unless the film's YCC is on the output; the
-@@ -379,8 +412,8 @@ static bool dv_lib_patch(struct m_dovi_setting_s *setting, const u8 *film,
- 	bool was_patched = dv_lib_patched;
+@@ -376,23 +409,15 @@ static bool dv_lib_patch(struct m_dovi_setting_s *setting, const u8 *film,
+ 			 const u8 *lib, bool display_led, int flag)
+ {
+ 	struct dm_reg_ipcore2 reg2;
+-	bool was_patched = dv_lib_patched;
++	bool want;
  	s64 white = 0;
  
 -	/* G12B only: elsewhere no snapshot either, the release's path */
@@ -115,3 +126,49 @@ index 92406e0..bfd53e3 100644
  		dv_pending_output = DV_OUT_LIB;
  		dv_pending_black_ycc = false;
  		return false;
+ 	}
+-	reg2 = setting->dm_reg2;
+-	dv_lib_patched = display_led;
+-	dv_pending_output = DV_OUT_LIB;
+-	dv_pending_black_ycc = false;
+-	dv_lib_reg1 = setting->core1[0].dm_reg;
+-	dv_lib_reg2 = setting->dm_reg2;
+-	dv_lib_reg3 = setting->dm_reg3;
+-	dv_lib_lut1 = setting->core1[0].dm_lut;
+ 	/* From CONST_TC2 until the next CHANGE_TC2 the library's graphics curves
+ 	 * are not valid. Take its last valid ones: those on core2 may be patched.
+ 	 */
+@@ -400,13 +425,31 @@ static bool dv_lib_patch(struct m_dovi_setting_s *setting, const u8 *film,
+ 		dv_lib_lut2_kept = true;
+ 	else if (flag & DV_SRC_CP_CHANGE_TC2)
+ 		dv_lib_lut2_kept = false;
++	dv_pending_output = DV_OUT_LIB;
++	dv_pending_black_ycc = false;
++	/* No fix wanted: no snapshot, the release's path. The restore before
++	 * this library run already gave back the library's values. A fix
++	 * turned on while the curves are kept waits for the next CHANGE_TC2.
++	 */
++	want = display_led && (READ_ONCE(xbmc_dv_offset_fix) || film);
++	if (!want) {
++		dv_lib_patched = false;
++		dv_lib_lut2_valid = false;
++		return false;
++	}
++	reg2 = setting->dm_reg2;
++	dv_lib_patched = true;
++	dv_lib_reg1 = setting->core1[0].dm_reg;
++	dv_lib_reg2 = setting->dm_reg2;
++	dv_lib_reg3 = setting->dm_reg3;
++	dv_lib_lut1 = setting->core1[0].dm_lut;
+ 	if (!dv_lib_lut2_kept) {
+ 		dv_lib_lut2 = setting->dm_lut2;
+ 		dv_lib_lut2_valid = true;
+-	} else if ((display_led || was_patched) && dv_lib_lut2_valid) {
++	} else if (dv_lib_lut2_valid) {
+ 		setting->dm_lut2 = dv_lib_lut2;
+ 	}
+-	if (!display_led || !dv_lib_lut2_valid)
++	if (!dv_lib_lut2_valid)
+ 		return false;
+ 
+ 	if (film && lib && dv_src_header_ok(film) &&
