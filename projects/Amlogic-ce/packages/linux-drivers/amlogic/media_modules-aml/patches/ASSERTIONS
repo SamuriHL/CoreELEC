@@ -109,4 +109,7 @@ drivers/frame_provider/decoder/h265/vh265.c:hevc->dv_key_on = is_meson_g12b_cpu(
 # 0015: ES mode too: an undecoded B before the second decoded anchor shows the first anchor (gate vc1_validated_on)
 drivers/frame_provider/decoder/vc1/vvc1.c:} else if (vc1_validated_on &&:1
 drivers/frame_provider/decoder/vc1/vvc1.c:} else if (decode_order &&:0
-drivers/frame_provider/decoder/vc1/vvc1.c:(in ES mode too: disc start, seek, jump).:1
+drivers/frame_provider/decoder/vc1/vvc1.c:(in ES mode too: disc start, seek, jump),:1
+# 0015 review L1/L2: the repaired B keeps its own field order; a BI is not replaced
+drivers/frame_provider/decoder/vc1/vvc1.c:						picture_type == B_PICTURE &&:1
+drivers/frame_provider/decoder/vc1/vvc1.c:hw->pics[hw->decoding_index].buffer_info;:1

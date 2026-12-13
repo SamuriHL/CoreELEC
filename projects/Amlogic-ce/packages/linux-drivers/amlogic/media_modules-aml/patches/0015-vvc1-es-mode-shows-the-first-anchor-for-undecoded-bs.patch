@@ -15,22 +15,34 @@ Apply the repair whenever skips are taken into refs[] (vc1_validated
 on), in either mode. The B keeps its own time: in ES mode that is its
 display time. Elsewhere (vc1_validated off) skips are not taken, refs[0]
 is set only after two decoded anchors, and the path is unchanged.
+
+The repaired B also keeps its own field order (buffer_info: the
+deinterlacer's top/bottom), not the anchor's, and a BI picture is left
+alone: it is intra, so it does not wait for anchors. Both apply to the
+decode-order mode as well.
 ---
 --- a/drivers/frame_provider/decoder/vc1/vvc1.c
 +++ b/drivers/frame_provider/decoder/vc1/vvc1.c
-@@ -1316,12 +1316,13 @@ static irqreturn_t vvc1_isr_thread_handler(int irq, void *dev_id)
+@@ -1316,15 +1316,20 @@ static irqreturn_t vvc1_isr_thread_handler(int irq, void *dev_id)
  						hw->buf_use[hw->decoding_index]--;
  						vc1_print(0, VC1_DEBUG_DETAIL,"%s: decoding_index %d, buf_use %d\n",
  							__func__, hw->decoding_index, hw->buf_use[hw->decoding_index]);
 -					} else if (decode_order &&
 +					} else if (vc1_validated_on &&
++						picture_type == B_PICTURE &&
  						hw->anchors_decoded < 2) {
  						/*
  						 * The firmware leaves a B undecoded until
  						 * two anchors are decoded. Both anchors are
 -						 * the first one then: show it in its place.
 +						 * the first one then: show it in its place
-+						 * (in ES mode too: disc start, seek, jump).
++						 * (in ES mode too: disc start, seek, jump),
++						 * in the B's own field order. A BI is intra.
  						 */
  						repeat = hw->ref_pic[1];
  						repeat.picture_type = B_PICTURE;
++						repeat.buffer_info =
++							hw->pics[hw->decoding_index].buffer_info;
+ 						repeat.skipped = false;
+ 						repeat.pts_valid =
+ 							hw->pics[hw->decoding_index].pts_valid;
