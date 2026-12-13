@@ -149,7 +149,8 @@ drivers/media/enhancement/amdolby_vision/amdv.c:if (!amdv_graphics_from_sink || 
 # 0016: OSD PQ passthrough - SDR_HDR on an OSD module becomes bypass with the
 # BT.2020 matrix, and a parameter change forces a csc re-process
 drivers/media/enhancement/amvecm/set_hdr2_v0.c:module_param(osd_pq_passthrough, uint, 0664);:1
-drivers/media/enhancement/amvecm/set_hdr2_v0.c:osd_pq_pass = true;:1
+# (2 from 0044: its HLG bypass sets the same flag)
+drivers/media/enhancement/amvecm/set_hdr2_v0.c:osd_pq_pass = true;:2
 drivers/media/enhancement/amvecm/set_hdr2_v0.c:rgb2ycbcr_ncl2020 : rgb2ycbcr_709;:1
 drivers/media/enhancement/amvecm/set_hdr2_v0.c:if ((hdr_process_select & HDR_BYPASS) && !osd_pq_pass):1
 drivers/media/enhancement/amvecm/amcsc.c:uint osd_pq_pass_sampled = READ_ONCE(osd_pq_passthrough);:1
@@ -269,7 +270,8 @@ drivers/drm/meson_hdmi.c:	if (!dv_predict_soc()):1
 # --- 0029: amvecm-osd-pq-change-forces-process (phase 5 step 5.K, D-G2-7) ---
 # A changed osd_pq_passthrough counts as a cap change once per new value when knob_force_process=1 (default 0)
 drivers/media/enhancement/amvecm/amcsc.c:module_param(knob_force_process, uint, 0664);:1
-drivers/media/enhancement/amvecm/amcsc.c:if (knob_force_process && vd_path == VD1_PATH) {:1
+# (2 from 0044: the same block for osd_hlg_passthrough)
+drivers/media/enhancement/amvecm/amcsc.c:if (knob_force_process && vd_path == VD1_PATH) {:2
 drivers/media/enhancement/amvecm/amcsc.c:} else if (osd_pq_now != forced_osd_pq) {:1
 
 # --- 0031: chroma siting by the stream's chroma location + co-sited 4:2:2 ---
@@ -343,3 +345,15 @@ drivers/drm/meson_drv.c:kthread_flush_worker(&priv->commit_thread[i].worker);:1
 drivers/drm/meson_drv.c:am_meson_drm_resume_locked(drm, priv->state, false);:1
 drivers/drm/meson_drv.c:meson_hdmitx_hpd_pm_end(false);:2
 drivers/drm/meson_hdmi.h:int meson_hdmitx_hpd_pm_resume_begin(bool *restore);:1
+# 0045: OSD HLG passthrough - SDR_HLG on an OSD module becomes bypass with the BT.2020
+# matrix on G12B/S6 only, a change re-runs the csc process and is forced like 0029's
+drivers/media/enhancement/amvecm/set_hdr2_v0.c:module_param(osd_hlg_passthrough, uint, 0664);:1
+drivers/media/enhancement/amvecm/set_hdr2_v0.c:static bool osd_hlg_pass_soc(void):1
+drivers/media/enhancement/amvecm/set_hdr2_v0.c:return cpu == MESON_CPU_MAJOR_ID_G12B || cpu == MESON_CPU_MAJOR_ID_S6;:1
+drivers/media/enhancement/amvecm/set_hdr2_v0.c:if (osd_hlg_passthrough && osd_hlg_pass_soc() &&:1
+drivers/media/enhancement/amvecm/set_hdr2_v0.c:hdr_process_select &= ~SDR_HLG;:1
+drivers/media/enhancement/amvecm/set_hdr2_v0.h:extern u32 osd_hlg_passthrough;:1
+drivers/media/enhancement/amvecm/amcsc.c:uint osd_hlg_pass_sampled = READ_ONCE(osd_hlg_passthrough);:1
+drivers/media/enhancement/amvecm/amcsc.c:if (osd_hlg_pass_sampled != cur_osd_hlg_passthrough) {:1
+drivers/media/enhancement/amvecm/amcsc.c:cur_osd_hlg_passthrough = osd_hlg_pass_sampled;:1
+drivers/media/enhancement/amvecm/amcsc.c:} else if (osd_hlg_now != forced_osd_hlg) {:1

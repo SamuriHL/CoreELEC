@@ -1,0 +1,138 @@
+From: SamuriHL <samurihl@msn.com>
+Subject: amvecm: osd hlg passthrough for a player-composited HLG GUI
+
+On native HLG output the VPP programs OSD1/2/3 with SDR_HLG: an sRGB EOTF,
+BT.709->BT.2020 and an HLG encode of the OSD planes. osd_pq_passthrough
+(0016) turns only SDR_HDR into a bypass, so a player cannot hand the VPP an
+HLG plane: PQ-authored graphics (Blu-ray PGS, disc menus) have to go to
+sRGB first, then the VPP encodes them to HLG again, clipped at SDR white
+and cut to BT.709.
+
+Add osd_hlg_passthrough (default 0 = unchanged): an OSD SDR_HLG request
+becomes HDR_BYPASS with the BT.2020 RGB->YUV matrix, the same bypass and
+matrix 0016 programs for PQ, so the player composites its GUI and its PQ
+graphics into BT.2020 HLG once. Validated SoCs only (G12B, S6, by
+get_cpu_type() as in 0027): elsewhere the parameter is ignored. A change
+re-runs the csc process like osd_pq_passthrough, and with
+knob_force_process=1 (0029) it lands at the next vsync without a new
+frame.
+
+--- a/drivers/media/enhancement/amvecm/amcsc.c
++++ b/drivers/media/enhancement/amvecm/amcsc.c
+@@ -542,6 +542,7 @@ static uint primary_policy;
+ #ifndef CONFIG_AMLOGIC_ZAPPER_CUT
+ static uint cur_primary_policy;
+ static uint cur_osd_pq_passthrough;
++static uint cur_osd_hlg_passthrough;
+ #endif
+ /* 1: a change of osd_pq_passthrough is processed at the next vsync even with
+  * nothing toggling (paused, a still, the layer off), like a sink cap change.
+@@ -8792,6 +8793,7 @@ static int vpp_matrix_update(struct vframe_s *vf,
+ 	 * the store of cur_osd_pq_passthrough (in different blocks below) use the
+ 	 * same read, so a change written in between is seen again next time */
+ 	uint osd_pq_pass_sampled = READ_ONCE(osd_pq_passthrough);
++	uint osd_hlg_pass_sampled = READ_ONCE(osd_hlg_passthrough);
+ 
+ 	if (!vinfo || vinfo->mode == VMODE_NULL ||
+ 	    vinfo->mode == VMODE_INVALID)
+@@ -8892,6 +8894,13 @@ static int vpp_matrix_update(struct vframe_s *vf,
+ 			signal_change_flag |= SIG_HDR_MODE;
+ 		}
+ 
++		if (osd_hlg_pass_sampled != cur_osd_hlg_passthrough) {
++			pr_csc(4, "osd hlg passthrough changed from %d to %d.\n",
++			       cur_osd_hlg_passthrough,
++			       osd_hlg_pass_sampled);
++			signal_change_flag |= SIG_HDR_MODE;
++		}
++
+ 		if (get_primary_policy() != cur_primary_policy) {
+ 			pr_csc(4, "primary policy changed from %d to %d.\n",
+ 			       cur_primary_policy,
+@@ -9066,6 +9075,7 @@ static int vpp_matrix_update(struct vframe_s *vf,
+ 		cur_hdr_policy = get_hdr_policy();
+ 		cur_primary_policy = get_primary_policy();
+ 		cur_osd_pq_passthrough = osd_pq_pass_sampled;
++		cur_osd_hlg_passthrough = osd_hlg_pass_sampled;
+ 	}
+ 
+ 	if (cpu_after_eq(MESON_CPU_MAJOR_ID_G12A) &&
+@@ -9315,6 +9325,20 @@ int amvecm_matrix_process(struct vframe_s *vf,
+ 			       vd_path + 1, cur_osd_pq_passthrough, osd_pq_now);
+ 		}
+ 	}
++	/* the same for osd_hlg_passthrough */
++	if (knob_force_process && vd_path == VD1_PATH) {
++		static uint forced_osd_hlg;
++		uint osd_hlg_now = READ_ONCE(osd_hlg_passthrough);
++
++		if (osd_hlg_now == cur_osd_hlg_passthrough) {
++			forced_osd_hlg = osd_hlg_now;
++		} else if (osd_hlg_now != forced_osd_hlg) {
++			forced_osd_hlg = osd_hlg_now;
++			cap_changed = true;
++			pr_csc(4, "vd%d: osd_hlg_passthrough %d -> %d, force process\n",
++			       vd_path + 1, cur_osd_hlg_passthrough, osd_hlg_now);
++		}
++	}
+ #endif
+ 
+ 	if (vf && (flags & CSC_FLAG_CHECK_OUTPUT)) {
+--- a/drivers/media/enhancement/amvecm/set_hdr2_v0.c
++++ b/drivers/media/enhancement/amvecm/set_hdr2_v0.c
+@@ -58,6 +58,23 @@ u32 osd_pq_passthrough;
+ module_param(osd_pq_passthrough, uint, 0664);
+ MODULE_PARM_DESC(osd_pq_passthrough, "\n osd planes carry bt2020 pq, skip sdr->hdr\n");
+ 
++/* 1: the player writes BT.2020 HLG RGB into the OSD planes (it composites
++ * its own GUI for HLG output). Where the VPP would encode OSD1/2/3 SDR->HLG,
++ * leave the transfer and gamut untouched and apply only the BT.2020 RGB->YUV
++ * matrix, as osd_pq_passthrough does for SDR->HDR. Validated SoCs only
++ * (G12B, S6): elsewhere the parameter is ignored and SDR->HLG runs as before.
++ */
++u32 osd_hlg_passthrough;
++module_param(osd_hlg_passthrough, uint, 0664);
++MODULE_PARM_DESC(osd_hlg_passthrough, "\n osd planes carry bt2020 hlg, skip sdr->hlg\n");
++
++static bool osd_hlg_pass_soc(void)
++{
++	int cpu = get_cpu_type();
++
++	return cpu == MESON_CPU_MAJOR_ID_G12B || cpu == MESON_CPU_MAJOR_ID_S6;
++}
++
+ // sdr to hdr table  12bit
+ int cgain_lut0[HDR2_CGAIN_LUT_SIZE] = {
+ 	0x400, 0x400, 0x400, 0x400, 0x400, 0x400, 0x400, 0x400, 0x400,
+@@ -3123,6 +3140,21 @@ enum hdr_process_sel hdr_func(enum hdr_module_sel module_sel,
+ 		       __func__, module_sel);
+ 	}
+ 
++	/* the same for an HLG output: osd_pq_pass then means "the OSD carries
++	 * the output's BT.2100 transfer", so the matrix below is BT.2020 too
++	 */
++	if (osd_hlg_passthrough && osd_hlg_pass_soc() &&
++	    (module_sel == OSD1_HDR ||
++	     module_sel == OSD2_HDR ||
++	     module_sel == OSD3_HDR) &&
++	    (hdr_process_select & SDR_HLG)) {
++		hdr_process_select &= ~SDR_HLG;
++		hdr_process_select |= HDR_BYPASS;
++		osd_pq_pass = true;
++		pr_csc(12, "%s: osd(%d) hlg passthrough, sdr_hlg -> bypass\n",
++		       __func__, module_sel);
++	}
++
+ 	/* t3 have osd1/2/3 and vd1/2, no vd3 */
+ 	/* t7 have osd1/3 and vd1/2/3, no osd2 */
+ 	/* t5w do not have osd hdr, but osd1/2/3 hdr matrix is used*/
+--- a/drivers/media/enhancement/amvecm/set_hdr2_v0.h
++++ b/drivers/media/enhancement/amvecm/set_hdr2_v0.h
+@@ -152,6 +152,7 @@ extern u32 hdr_hist[NUM_HDR_HIST][128];
+ extern u32 percentile[9];
+ extern u32 disable_flush_flag;
+ extern u32 osd_pq_passthrough;
++extern u32 osd_hlg_passthrough;
+ extern u32 cuva_static_hlg_en;
+ int cuva_hdr_update(enum hdr_module_sel module_sel,
+ 	enum hdr_process_sel hdr_process_select, enum vpp_index_e vpp_index);
