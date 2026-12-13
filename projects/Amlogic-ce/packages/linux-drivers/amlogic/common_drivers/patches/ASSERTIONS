@@ -203,8 +203,9 @@ drivers/drm/meson_hdmi.c:module_param(hpd_cb_state, int, 0444);:1
 drivers/drm/meson_hdmi.c:module_param(hpd_cb_seq, uint, 0444);:1
 drivers/drm/meson_hdmi.c:static DEFINE_SPINLOCK(hpd_cb_lock);:1
 drivers/drm/meson_hdmi.c:static DEFINE_MUTEX(hpd_cb_mutex);:1
-drivers/drm/meson_hdmi.c:mutex_lock(&hpd_cb_mutex);:1
-drivers/drm/meson_hdmi.c:mutex_unlock(&hpd_cb_mutex);:1
+# (3 / 2: the callback's pair, plus 0040's system-sleep lock and unlock)
+drivers/drm/meson_hdmi.c:mutex_lock(&hpd_cb_mutex);:3
+drivers/drm/meson_hdmi.c:mutex_unlock(&hpd_cb_mutex);:2
 # The pair is written in the callback (tail of its hunk) and seeded at the bind
 drivers/drm/meson_hdmi.c:meson_hdmitx_hpd_cb_publish(hpd);:1
 drivers/drm/meson_hdmi.c:if (hpd_cb_seq == 0):1
@@ -329,3 +330,16 @@ drivers/media/enhancement/amvecm/hdr/am_hdr10_plus.c:if (i < PK_LUMI_DIM && j < 
 # 0044: a read-only count of DV teardowns that drop a set VSIF hold (review 12-12 #14)
 drivers/media/enhancement/amdolby_vision/amdv.c:module_param(dv_vsif_hold_drops, uint, 0444);:1
 drivers/media/enhancement/amdolby_vision/amdv.c:WRITE_ONCE(dv_vsif_hold_drops, dv_vsif_hold_drops + 1);:1
+# 0040: DRM system sleep owns the HPD restore (S6/G12B, hpd_pm_restore -1);
+# the resume flushes the crtc commit workers before its reset (review 12-12 #2/#3)
+drivers/drm/meson_hdmi.c:static int hpd_pm_restore = -1;:1
+drivers/drm/meson_hdmi.c:static bool hpd_pm_suspended;:1
+drivers/drm/meson_hdmi.c:hpd cb: rise during system sleep, resume restores:1
+drivers/drm/meson_hdmi.c:hpd cb: plug-out during system sleep, resume parks:1
+drivers/drm/meson_hdmi.c:int meson_hdmitx_hpd_pm_resume_begin(bool *restore):1
+drivers/drm/meson_drv.c:hpd_pm = meson_hdmitx_hpd_pm_begin();:1
+drivers/drm/meson_drv.c:hpd = meson_hdmitx_hpd_pm_resume_begin(&restore);:1
+drivers/drm/meson_drv.c:kthread_flush_worker(&priv->commit_thread[i].worker);:1
+drivers/drm/meson_drv.c:am_meson_drm_resume_locked(drm, priv->state, false);:1
+drivers/drm/meson_drv.c:meson_hdmitx_hpd_pm_end(false);:2
+drivers/drm/meson_hdmi.h:int meson_hdmitx_hpd_pm_resume_begin(bool *restore);:1

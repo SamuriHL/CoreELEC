@@ -1,0 +1,268 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sat, 12 Dec 2026 20:00:00 -0500
+Subject: [PATCH] drm: system sleep owns the HPD restore on S6 and G12B
+
+Review 12-12 coreelec #2 and #3.
+
+#2: with CONFIG_AMLOGIC_LEGACY_EARLY_SUSPEND, DRM's PM suspend runs at
+PM_SUSPEND_PREPARE and its resume at PM_POST_SUSPEND, after device
+resume and thaw. S6's hdmitx21 resume fires the hotplug callback during
+device resume: with a lit state parked by an HPD fall (TV standby) and
+the sink back (CEC wake), the callback commits it into the VPU before
+vpu_pipeline_register_init(); then the DRM resume resets and commits the
+dark state the suspend saved, and no further edge comes: black until
+something commits. 0000-01 reverted upstream b38106a6, the interlock
+that prevented this, against 0023's restore; 0023 has no notion of
+system sleep, so the two owners race and the wrong one runs last.
+
+This puts b38106a6's interlock back on hpd_cb_mutex. From the DRM suspend
+to its resume the callback records the HPD level (hpd_cb_state) and
+sends its uevent, but neither restores nor parks (0027's dv_predict
+plug-out latch is still taken). The resume, after the VPU is set up,
+restores the parked state when the sink is back (or drops it under
+hpd_restore=N, as the callback would), else keeps it, or parks the
+saved one, for the next rise to restore through 0024.
+
+#3: userspace is thawed before PM_POST_SUSPEND, so a nonblocking commit
+can be queued on a crtc commit worker, whose tail takes no modeset lock,
+when the resume's drm_mode_config_reset() frees the states it uses (the
+use-after-free 0024 removed from the HPD path). With every modeset lock
+held the resume now flushes the commit workers before the reset, as
+am_meson_drv_shutdown() does.
+
+Both on S6 and G12B only: hpd_pm_restore (aml_drm, 0644) -1 by
+get_cpu_type(), 0 the release's suspend and resume, 1 any chip; the
+choice is latched at the suspend. Lock order as the callback's:
+hpd_cb_mutex, then the modeset locks; no commit path takes the mutex.
+---
+--- a/drivers/drm/meson_drv.c
++++ b/drivers/drm/meson_drv.c
+@@ -698,6 +698,7 @@ static int am_meson_drm_pm_suspend(struct device *dev)
+ {
+ 	struct drm_device *drm;
+ 	struct meson_drm *priv;
++	bool hpd_pm;
+ 
+ 	priv = dev_get_drvdata(dev);
+ 	if (!priv) {
+@@ -709,27 +710,47 @@ static int am_meson_drm_pm_suspend(struct device *dev)
+ 		DRM_ERROR("%s: Failed to get drm device!\n", __func__);
+ 		return 0;
+ 	}
++	/* S6/G12B: no hotplug callback between the save and the latch */
++	hpd_pm = meson_hdmitx_hpd_pm_begin();
+ 	drm_kms_helper_poll_disable(drm);
+ 	am_meson_drm_fb_suspend(drm);
+ 	priv->state = drm_atomic_helper_suspend(drm);
+ 	if (IS_ERR(priv->state)) {
+ 		am_meson_drm_fb_resume(drm);
+ 		drm_kms_helper_poll_enable(drm);
++		if (hpd_pm)
++			meson_hdmitx_hpd_pm_end(false);
+ 		DRM_INFO("%s: drm_atomic_helper_suspend fail\n", __func__);
+ 		return PTR_ERR(priv->state);
+ 	}
++	if (hpd_pm)
++		meson_hdmitx_hpd_pm_end(true);
+ 
+ 	DRM_INFO("%s: done\n", __func__);
+ 	return 0;
+ }
+ 
+ static void am_meson_drm_resume_locked(struct drm_device *drm,
+-				       struct drm_atomic_state *state)
++				       struct drm_atomic_state *state,
++				       bool flush)
+ {
++	struct meson_drm *priv = drm->dev_private;
+ 	struct drm_modeset_acquire_ctx ctx;
+-	int err;
++	int err, i;
+ 
+ 	DRM_MODESET_LOCK_ALL_BEGIN(drm, ctx, 0, err);
++	/*
++	 * Userspace is thawed before PM_POST_SUSPEND (suspend_finish()), so a
++	 * nonblocking commit can still be queued on a crtc commit worker, and
++	 * its tail takes no modeset lock. With every modeset lock held no new
++	 * one can swap its state in: let the queued tails finish before the
++	 * reset frees the states they use (the use-after-free 0024 removed
++	 * from the HPD path). S6/G12B (flush), as hpd_pm_restore.
++	 */
++	if (flush)
++		for (i = 0; i < priv->num_crtcs; i++)
++			if (priv->commit_thread[i].thread)
++				kthread_flush_worker(&priv->commit_thread[i].worker);
+ 	drm_mode_config_reset(drm);
+ 	err = drm_atomic_helper_commit_duplicated_state(state, &ctx);
+ 	DRM_MODESET_LOCK_ALL_END(drm, ctx, err);
+@@ -743,6 +764,8 @@ static int am_meson_drm_pm_resume(struct device *dev)
+ {
+ 	struct drm_device *drm;
+ 	struct meson_drm *priv;
++	bool restore = true;
++	int hpd;
+ 
+ 	priv = dev_get_drvdata(dev);
+ 	if (!priv) {
+@@ -761,9 +784,42 @@ static int am_meson_drm_pm_resume(struct device *dev)
+ 	 */
+ 	vpu_pipeline_register_init(priv->pipeline);
+ 
+-	am_meson_drm_resume_locked(drm, priv->state);
+-	am_meson_drm_fb_resume(drm);
+-	drm_kms_helper_poll_enable(drm);
++	hpd = meson_hdmitx_hpd_pm_resume_begin(&restore);
++	if (hpd < 0) {
++		am_meson_drm_resume_locked(drm, priv->state, false);
++		am_meson_drm_fb_resume(drm);
++		drm_kms_helper_poll_enable(drm);
++	} else {
++		/*
++		 * A state parked by an HPD fall before the sleep is the lit
++		 * one, and priv->state then the dark one the suspend saw. Sink
++		 * back: restore the parked one (hpd_restore=N drops it, as the
++		 * callback would). Sink gone: keep it parked, or park
++		 * priv->state, for the next rise to restore (0024).
++		 */
++		if (hpd) {
++			if (drm->mode_config.suspend_state) {
++				if (restore) {
++					drm_atomic_state_put(priv->state);
++					priv->state = drm->mode_config.suspend_state;
++				} else {
++					drm_atomic_state_put(drm->mode_config.suspend_state);
++				}
++				drm->mode_config.suspend_state = NULL;
++			}
++			am_meson_drm_resume_locked(drm, priv->state, true);
++			drm_kms_helper_poll_enable(drm);
++		} else if (drm->mode_config.suspend_state) {
++			drm_atomic_state_put(priv->state);
++		} else {
++			drm->mode_config.suspend_state = priv->state;
++		}
++		priv->state = NULL;
++		am_meson_drm_fb_resume(drm);
++		meson_hdmitx_hpd_pm_end(false);
++		DRM_INFO("%s: hpd %d, %s\n", __func__, hpd,
++			 hpd ? "restored" : "parked for the next rise");
++	}
+ 
+ 	DRM_INFO("%s: done\n", __func__);
+ 	return 0;
+--- a/drivers/drm/meson_hdmi.c
++++ b/drivers/drm/meson_hdmi.c
+@@ -90,6 +90,23 @@ static DEFINE_SPINLOCK(hpd_cb_lock);
+  * concurrent calls would resume or put the same suspend_state twice
+  */
+ static DEFINE_MUTEX(hpd_cb_mutex);
++/*
++ * hpd_pm_restore: from the DRM system-sleep suspend to its resume, the
++ * resume owns the HPD restore (upstream b38106a6, which 0000-01 reverts,
++ * rebuilt on hpd_cb_mutex). The callback then only records the HPD level
++ * and sends its uevent; the resume, after the VPU is set up again, restores
++ * the parked lit state or parks one for the next rise. Without it, S6's
++ * hdmitx21 resume fires the callback before DRM resumes: the callback
++ * commits the parked lit state into the unpowered VPU, then the resume
++ * commits the dark state the suspend saved, and the screen stays black.
++ * -1 (default) on S6 and G12B, 0 the release's, 1 any chip; latched at
++ * the suspend (hpd_pm_suspended, under hpd_cb_mutex).
++ */
++static int hpd_pm_restore = -1;
++module_param(hpd_pm_restore, int, 0644);
++MODULE_PARM_DESC(hpd_pm_restore,
++		 "system sleep owns the HPD restore: -1 S6/G12B, 0 no, 1 any chip");
++static bool hpd_pm_suspended;
+ 
+ /*TODO:will remove later.*/
+ static struct drm_display_mode dummy_mode = {
+@@ -2823,7 +2840,9 @@ static void meson_hdmitx_hpd_cb(void *data)
+ 		pedid = (struct edid *)hdmitx_get_raw_edid(tx_comm);
+ 		cec_notifier_set_phys_addr_from_edid(am_hdmi->cec_notifier,
+ 						     pedid);
+-		if (drm->mode_config.suspend_state) {
++		if (hpd_pm_suspended) {
++			DRM_INFO("hpd cb: rise during system sleep, resume restores\n");
++		} else if (drm->mode_config.suspend_state) {
+ 			if (restore) {
+ 				meson_hdmitx_hpd_resume(drm);
+ 			} else {
+@@ -2876,7 +2895,11 @@ static void meson_hdmitx_hpd_cb(void *data)
+ 					 get_amdv_target_mode(), get_amdv_src_format(VD1_PATH),
+ 					 sink ? "attached" : "detached", src, lit ? "lit" : "live");
+ 			}
+-			drm_mode_config_helper_suspend(drm);
++			/* in system sleep the suspend has disabled already */
++			if (hpd_pm_suspended)
++				DRM_INFO("hpd cb: plug-out during system sleep, resume parks\n");
++			else
++				drm_mode_config_helper_suspend(drm);
+ 		}
+ 	}
+ #endif
+@@ -2898,6 +2921,47 @@ static void meson_hdmitx_hpd_cb(void *data)
+ 	mutex_unlock(&hpd_cb_mutex);
+ }
+ 
++/*
++ * DRM system sleep against the hotplug callback. The suspend calls
++ * meson_hdmitx_hpd_pm_begin(); if it returns true, hpd_cb_mutex is held
++ * and meson_hdmitx_hpd_pm_end(saved) latches the ownership and drops it.
++ * meson_hdmitx_hpd_pm_resume_begin() returns -1 when the suspend did not
++ * take ownership (the release's resume), else takes hpd_cb_mutex and
++ * returns the HPD level the last callback acted on (on S6 the one
++ * hdmitx21's resume fired), with hpd_restore in *restore; the resume ends
++ * with meson_hdmitx_hpd_pm_end(false). Lock order as the callback's:
++ * hpd_cb_mutex, then the modeset locks; no commit path takes the mutex.
++ */
++bool meson_hdmitx_hpd_pm_begin(void)
++{
++	int on = READ_ONCE(hpd_pm_restore);
++	int cpu = get_cpu_type();
++
++	if (on < 0)
++		on = cpu == MESON_CPU_MAJOR_ID_G12B || cpu == MESON_CPU_MAJOR_ID_S6;
++	if (!on)
++		return false;
++	mutex_lock(&hpd_cb_mutex);
++	return true;
++}
++
++void meson_hdmitx_hpd_pm_end(bool suspended)
++{
++	lockdep_assert_held(&hpd_cb_mutex);
++	hpd_pm_suspended = suspended;
++	mutex_unlock(&hpd_cb_mutex);
++}
++
++int meson_hdmitx_hpd_pm_resume_begin(bool *restore)
++{
++	/* written only by the suspend and resume, which do not overlap */
++	if (!READ_ONCE(hpd_pm_suspended))
++		return -1;
++	mutex_lock(&hpd_cb_mutex);
++	*restore = READ_ONCE(hpd_restore);
++	return READ_ONCE(hpd_cb_state) != 0;
++}
++
+ void meson_hdmitx_master_drop(void)
+ {
+ 	if (!READ_ONCE(hpd_restore)) {
+--- a/drivers/drm/meson_hdmi.h
++++ b/drivers/drm/meson_hdmi.h
+@@ -149,6 +149,15 @@ int meson_hdmitx_dev_bind(struct drm_device *drm,
+ int meson_hdmitx_dev_unbind(struct drm_device *drm,
+ 	int type, int connector_id);
+ void meson_hdmitx_master_drop(void);
++#ifndef CONFIG_AMLOGIC_DRM_CUT_HDMI
++bool meson_hdmitx_hpd_pm_begin(void);
++void meson_hdmitx_hpd_pm_end(bool suspended);
++int meson_hdmitx_hpd_pm_resume_begin(bool *restore);
++#else
++static inline bool meson_hdmitx_hpd_pm_begin(void) { return false; }
++static inline void meson_hdmitx_hpd_pm_end(bool suspended) {}
++static inline int meson_hdmitx_hpd_pm_resume_begin(bool *restore) { return -1; }
++#endif
+ void meson_hdmitx_dv_sample(void);
+ 
+ void convert_attrstr(char *attr_str, struct hdmitx_color_attr *attr_param);
