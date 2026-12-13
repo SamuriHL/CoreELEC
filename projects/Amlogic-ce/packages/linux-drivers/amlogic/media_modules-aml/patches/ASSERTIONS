@@ -95,3 +95,7 @@ drivers/frame_provider/decoder/avs_multi/avs_multi.c:/* the timer queues fatal_e
 drivers/frame_provider/decoder/avs_multi/avs_multi.c:static int remove_timer_first = -1;:1
 drivers/frame_provider/decoder/avs_multi/avs_multi.c:module_param(remove_timer_first, int, 0664);:1
 drivers/frame_provider/decoder/avs_multi/avs_multi.c:		del_timer_sync(&hw->recycle_timer);:3
+# 0013: debug 0x02 logs driver/ucode slot disagreements (#9 measurement, off by default)
+drivers/frame_provider/decoder/vc1/vvc1.c:#define VC1_DEBUG_SLOTS                    0x02:1
+drivers/frame_provider/decoder/vc1/vvc1.c:"vvc1 slots: rebind with target %d (slot %d) unreported, status %d, buf_use %d\n",:1
+drivers/frame_provider/decoder/vc1/vvc1.c:"vvc1 slots: ucode slot %d, bound slot %d (index %d, buf_use %d)\n",:1

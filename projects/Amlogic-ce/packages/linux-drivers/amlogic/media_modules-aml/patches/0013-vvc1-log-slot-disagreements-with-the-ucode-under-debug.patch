@@ -1,0 +1,63 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sat, 12 Dec 2026 18:30:00 -0500
+Subject: [PATCH] vvc1: log slot disagreements with the ucode under debug 0x02
+
+Measurement only, off by default (review 12-12 #9). The driver binds a
+new target at the end of every run (vvc1_config_buf()), even one that
+reported nothing, and takes the reported picture from its own
+decoding_index, not from the ucode's slot. Whether the ucode ever leaves
+a bound target unreported, or reports a slot the driver did not bind,
+is not known; the two fixes for it conflict.
+
+With debug & 0x02 (echo 2 > /sys/module/amvdec_vc1/parameters/debug):
+  "vvc1 slots: ucode slot S, bound slot B (index I, buf_use N)"
+      every reported picture whose ucode slot is not the bound slot
+      (the existing line is rate-limited);
+  "vvc1 slots: rebind with target I (slot S) unreported, status X, ..."
+      a run that reported nothing while the last target is still bound
+      and no reference, just before a new one is bound over it.
+No behaviour change.
+---
+--- a/drivers/frame_provider/decoder/vc1/vvc1.c
++++ b/drivers/frame_provider/decoder/vc1/vvc1.c
+@@ -218,6 +218,8 @@ enum {
+ #define BI_PICTURE 3
+ 
+ #define VC1_DEBUG_DETAIL                   0x01
++/* every slot disagreement between the driver and the ucode (measure #9) */
++#define VC1_DEBUG_SLOTS                    0x02
+ 
+ #define INVALID_IDX -1  /* Invalid buffer index.*/
+ #define MAX_SIZE_2K (1920 * 1088)
+@@ -1163,6 +1165,12 @@ static irqreturn_t vvc1_isr_thread_handler(int irq, void *dev_id)
+ 			vc1_print(0, 0, "%s: ucode slot %d, bound slot %d (index %d)\n",
+ 				__func__, ((reg & 0x7) - 1) & 3,
+ 				hw->pics[buffer_index].slot, buffer_index);
++		if ((debug & VC1_DEBUG_SLOTS) &&
++			(((reg & 0x7) - 1) & 3) != hw->pics[buffer_index].slot)
++			vc1_print(0, VC1_DEBUG_SLOTS,
++				"vvc1 slots: ucode slot %d, bound slot %d (index %d, buf_use %d)\n",
++				((reg & 0x7) - 1) & 3, hw->pics[buffer_index].slot,
++				buffer_index, hw->buf_use[buffer_index]);
+ 		is_bi_type = (reg >> 8) & 0x1;
+ 		if (is_bi_type)
+ 			picture_type = B_PICTURE + 1;//BI, should set as B_PICTURE
+@@ -1365,6 +1373,18 @@ static irqreturn_t vvc1_isr_thread_handler(int irq, void *dev_id)
+ 			vdec_count_info(gvs, 0, offset);
+ 	}
+ 
++	/*
++	 * Nothing reported, yet the target bound at the last run is still
++	 * bound and no reference: vvc1_config_buf() binds a new one over it
++	 * (measure #9: does the ucode ever leave a bound target unreported?)
++	 */
++	if ((debug & VC1_DEBUG_SLOTS) && !reg &&
++		hw->slot_buf[hw->pics[hw->decoding_index].slot] ==
++		hw->decoding_index && !hw->ref_use[hw->decoding_index])
++		vc1_print(0, VC1_DEBUG_SLOTS,
++			"vvc1 slots: rebind with target %d (slot %d) unreported, status %d, buf_use %d\n",
++			hw->decoding_index, hw->pics[hw->decoding_index].slot,
++			status_reg, hw->buf_use[hw->decoding_index]);
+ 	/* before the next target is bound, as the single write was before */
+ 	vvc1_flush_slots(hw);
+ 	ret = vvc1_config_buf(hw);
