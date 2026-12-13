@@ -1,0 +1,42 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sat, 12 Dec 2026 19:00:00 -0500
+Subject: [PATCH] amdv: count the DV teardowns that drop a set VSIF hold
+
+The VSIF hold has two owners (review 12-12 #14): the userspace holder
+(Kodi's disc session) sets and clears dolby_vision_vsif_hold, and a DV
+teardown (enable_amdv(0) -> amdv_clear_vsif_hold(), 0005) drops it
+under the holder. A drop was visible only as a pr_dv_dbg line.
+
+dv_vsif_hold_drops (0444) counts the teardowns that found the hold set,
+so a gate can read it before and after a scenario. Observability only:
+no behaviour change.
+---
+--- a/drivers/media/enhancement/amdolby_vision/amdv.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv.c
+@@ -188,6 +188,14 @@ static bool dolby_vision_vsif_hold;
+ static bool vsif_hold_active;
+ module_param(dolby_vision_vsif_hold, bool, 0664);
+ MODULE_PARM_DESC(dolby_vision_vsif_hold, "\n dolby_vision_vsif_hold\n");
++/*
++ * The hold has two owners: the userspace holder sets and clears it, and a
++ * DV teardown (amdv_clear_vsif_hold()) drops it under the holder. Count the
++ * drops that found it set, so a gate can see them; read-only, no effect.
++ */
++static unsigned int dv_vsif_hold_drops;
++module_param(dv_vsif_hold_drops, uint, 0444);
++MODULE_PARM_DESC(dv_vsif_hold_drops, "\n DV teardowns that dropped a set VSIF hold\n");
+ 
+ static bool amdv_efuse_bypass;
+ module_param(amdv_efuse_bypass, bool, 0664);
+@@ -7365,8 +7373,10 @@ void amdv_clear_vsif_hold(void)
+ {
+ 	const struct vinfo_s *vinfo;
+ 
+-	if (dolby_vision_vsif_hold)
++	if (dolby_vision_vsif_hold) {
++		WRITE_ONCE(dv_vsif_hold_drops, dv_vsif_hold_drops + 1);
+ 		pr_dv_dbg("clear stale VSIF hold at DV teardown (holder missed release)\n");
++	}
+ 	dolby_vision_vsif_hold = false;
+ 	vsif_hold_active = false;
+ 

@@ -323,3 +323,6 @@ drivers/media/vout/hdmitx_common/hdmitx_audio.c:.cts_36bit = 58250,:0
 # 0030: HDR10+ peak luminance tables bounded to 25x25
 drivers/media/enhancement/amvecm/hdr/am_hdr10_plus.c:#define PK_LUMI_DIM 25:1
 drivers/media/enhancement/amvecm/hdr/am_hdr10_plus.c:if (i < PK_LUMI_DIM && j < PK_LUMI_DIM):2
+# 0044: a read-only count of DV teardowns that drop a set VSIF hold (review 12-12 #14)
+drivers/media/enhancement/amdolby_vision/amdv.c:module_param(dv_vsif_hold_drops, uint, 0444);:1
+drivers/media/enhancement/amdolby_vision/amdv.c:WRITE_ONCE(dv_vsif_hold_drops, dv_vsif_hold_drops + 1);:1
