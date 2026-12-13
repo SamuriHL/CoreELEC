@@ -169,7 +169,8 @@ src/libbluray/decoders/graphics_controller.c:gc->render_pts = param ? BD_OVERLAY
 src/libbluray/decoders/graphics_controller.c:_flush_osd(gc, BD_OVERLAY_IG, gc->render_pts);:1
 src/libbluray/decoders/graphics_controller.c:int64_t pts = gc->render_pts;:1
 src/libbluray/decoders/graphics_controller.c:p->render_pts = -1;:1
-src/libbluray/decoders/graphics_controller.c:gc->render_pts = -1;:4
+# (5: one more from 56, the user-timeout draw)
+src/libbluray/decoders/graphics_controller.c:gc->render_pts = -1;:5
 src/libbluray/bluray.c:_run_gc(bd, GC_CTRL_INIT_MENU, bd->st_ig.clip != NULL);:2
 # 20 seek: title position from the first packet read (EL recovery rewind)
 src/libbluray/bluray.c:bd->s_pos -= (uint64_t)back * 192;:1
@@ -230,3 +231,5 @@ src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:no wall-clock l
 src/libbluray/bluray.c:static void _bdj_pt_release_at_seek(BLURAY *bd):1
 src/libbluray/bluray.c:_bdj_pt_release_at_seek(bd);:1
 src/libbluray/bluray.c:_bdj_pt_release(bd, bd->bdj_pt_seq, 0);:1
+# 56 a user-timeout draw is shown at once (takes 15's "gc->render_pts = -1;" to 5)
+src/libbluray/decoders/graphics_controller.c:* (libbluray-15): it is shown at once */:1

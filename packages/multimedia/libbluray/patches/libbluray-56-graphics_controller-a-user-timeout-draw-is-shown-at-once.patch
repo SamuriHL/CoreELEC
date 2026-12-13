@@ -1,0 +1,32 @@
+From 134fdfcff410d38fa3dde883b8547afea1928d0b Mon Sep 17 00:00:00 2001
+From: SamuriHL <samurihl@msn.com>
+Date: Sat, 12 Dec 2026 09:06:19 -0500
+Subject: [PATCH] graphics_controller: a user-timeout draw is shown at once
+
+Patch 15 marks the first IG display after a preloaded menu starts as
+belonging with the next picture, and the mark stays until the first flush.
+When the first page draws nothing, the mark survived to the user timeout's
+draw (page 0 again, or the pop-up hidden), long after the start; the player
+then held that draw for a picture that had already been shown.
+---
+ src/libbluray/decoders/graphics_controller.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/libbluray/decoders/graphics_controller.c b/src/libbluray/decoders/graphics_controller.c
+index 2e5e4d2..605ef46 100644
+--- a/src/libbluray/decoders/graphics_controller.c
++++ b/src/libbluray/decoders/graphics_controller.c
+@@ -1970,6 +1970,10 @@ static int _run_timers(GRAPHICS_CONTROLLER *gc, GC_NAV_CMDS *cmds)
+ 
+                 GC_TRACE("user timeout expired\n");
+ 
++                /* a timeout's draw is not the preloaded menu's first display
++                 * (libbluray-15): it is shown at once */
++                gc->render_pts = -1;
++
+                 if (gc->igs->ics->interactive_composition.ui_model != IG_UI_MODEL_POPUP) {
+ 
+                     if (bd_psr_read(gc->regs, PSR_MENU_PAGE_ID) != 0) {
+-- 
+2.43.0
+
