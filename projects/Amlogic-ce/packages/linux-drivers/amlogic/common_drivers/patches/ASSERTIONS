@@ -383,22 +383,30 @@ drivers/drm/meson_drv.c:static void am_meson_drm_pm_resume_b38(struct drm_device
 drivers/drm/meson_drv.c:am_meson_drm_pm_resume_b38(drm, priv);:1
 drivers/drm/meson_hdmi.c:mutex_lock(&priv->hpd_pm_lock);:2
 drivers/drm/meson_hdmi.c:asleep = hpd_pm_suspended || priv->pm_suspended;:2
-# 0050: display-led DV code-offset fix (Y) + the film's own format (N), G12B (pannal/linux-amlogic#43)
+# 0050: display-led DV code-offset fix + the film's own format (pannal/linux-amlogic#43);
+# the G12B-only gate and the default Y are 0051's tier now (:0 lines)
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:static bool dv_lib_patch(struct m_dovi_setting_s *setting, const u8 *film,:1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:setting->dm_reg3.rgb2yuv_off1 = DV_SRC_CORE3_CHROMA_OFF + 3;:1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:dv_saved_black = VSYNC_RD_MPEG_REG(VPP_POST_BLEND_BLEND_DUMMY_DATA);:1
-drivers/media/enhancement/amdolby_vision/amdv.c:static bool xbmc_dv_offset_fix = true;:1
+drivers/media/enhancement/amdolby_vision/amdv.c:static bool xbmc_dv_offset_fix = true;:0
 drivers/media/enhancement/amdolby_vision/amdv.c:module_param(xbmc_dv_source_transport, bool, 0664);:1
 drivers/media/enhancement/amdolby_vision/amdv.c:module_param(xbmc_dv_source_applied, bool, 0444);:1
 drivers/media/enhancement/amdolby_vision/amdv.c:#include "dv_source_transport.h":1
 drivers/media/enhancement/amdolby_vision/amdv.c:dv_lib_restore(&new_m_dovi_setting);:3
-drivers/media/enhancement/amdolby_vision/amdv.c:bool display_led = flag >= 0 && is_meson_g12b_cpu() &&:1
+drivers/media/enhancement/amdolby_vision/amdv.c:bool display_led = flag >= 0 && is_meson_g12b_cpu() &&:0
 drivers/media/enhancement/amdolby_vision/amdv.c:combo_meta_buffer[DV_SRC_MD_CHROMA] = 1;:1
 drivers/media/enhancement/amdolby_vision/amdv_hw.c:if (need_skip_cvm(0) && dv_pending_output != DV_OUT_CORRECTED):1
 drivers/media/enhancement/amdolby_vision/amdv_hw.c:dv_pending_output != DV_OUT_FILM &&:1
 drivers/media/enhancement/amdolby_vision/amdv_hw.c:dv_src_output_applied();:1
 drivers/media/enhancement/amdolby_vision/amdv_hw.c:dv_output_disabled();:1
 drivers/media/enhancement/amdolby_vision/amdv.h:enum dv_output { DV_OUT_LIB, DV_OUT_CORRECTED, DV_OUT_FILM };:1
-# 0050 review M1/L1: DV off restores the library's values; no snapshot off G12B
+# 0050 review M1/L1: DV off restores the library's values; no snapshot on tier 0
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:dv_lib_restore(&new_m_dovi_setting);:1
-drivers/media/enhancement/amdolby_vision/dv_source_transport.h:if (!is_meson_g12b_cpu()) {:1
+drivers/media/enhancement/amdolby_vision/dv_source_transport.h:if (!dv_fix_active()) {:1
+# 0051: the DV fixes tiered by SoC (2 tested G12B on, 1 exposed off, 0 release)
+drivers/media/enhancement/amdolby_vision/amdv.c:module_param(xbmc_dv_fix_tier, int, 0444);:1
+drivers/media/enhancement/amdolby_vision/amdv.c:xbmc_dv_offset_fix = xbmc_dv_fix_tier == 2;:1
+drivers/media/enhancement/amdolby_vision/amdv.c:bool display_led = flag >= 0 && dv_fix_active() &&:1
+drivers/media/enhancement/amdolby_vision/dv_source_transport.h:if (is_aml_g12() && is_meson_g12b_cpu()):1
+drivers/media/enhancement/amdolby_vision/dv_source_transport.h:(is_aml_t7_stbmode() && is_meson_t7_cpu())):1
+drivers/media/enhancement/amdolby_vision/dv_source_transport.h:return READ_ONCE(xbmc_dv_fix_tier) > 0 && !is_aml_tvmode();:1

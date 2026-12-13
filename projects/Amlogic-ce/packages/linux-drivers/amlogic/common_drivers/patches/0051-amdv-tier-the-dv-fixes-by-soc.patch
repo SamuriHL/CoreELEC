@@ -1,0 +1,117 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sun, 13 Dec 2026 15:00:00 -0500
+Subject: [PATCH] amdv: tier the DV fixes by SoC
+
+0050 acted on G12B only. xbmc_dv_fix_tier (RO), set at probe:
+2 tested (G12B): the offset fix is on by default.
+1 exposed (G12A, SM1, SC2, S4D, S7D, S6, T7 in STB mode): both fixes
+  are off until Kodi turns them on.
+0 everything else (S5, T3X, TV SoCs, a T7 in TV mode, GXM, TXLX, TM2):
+  the release's path, nothing written, no snapshot.
+Tier 1 is where the code provably applies: the shared v2_stb path, the
+same core1a/core2a/core3 bases (0x3300/0x3400/0x3600, one core3 slice)
+and the post-blend colour at 0x3968, which Amlogic's own code writes on
+these SoCs. The fixes only change values those cores already get; on
+T7 core2c takes core2a's values every frame in the release too. S5 has
+four core3 slices and its post-blend colour elsewhere: tier 0. The SoC
+must be both the one the DV driver was probed for and the silicon
+(get_cpu_type(); get_cpu_major_id() says TL1 on G12B rev B). Moving S6
+to tier 2 is one line in dv_fix_tier().
+---
+diff --git a/drivers/media/enhancement/amdolby_vision/amdv.c b/drivers/media/enhancement/amdolby_vision/amdv.c
+index 6463fdf..2b352ce 100644
+--- a/drivers/media/enhancement/amdolby_vision/amdv.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv.c
+@@ -319,9 +319,13 @@ MODULE_PARM_DESC(xbmc_dv_source_transport, "Send display-led native DV in the fi
+ static bool xbmc_dv_source_applied;
+ module_param(xbmc_dv_source_applied, bool, 0444);
+ MODULE_PARM_DESC(xbmc_dv_source_applied, "The film's own colour format is on the output now");
+-static bool xbmc_dv_offset_fix = true;
++/* set at probe from the tier: on where tested, off where only exposed */
++static bool xbmc_dv_offset_fix;
+ module_param(xbmc_dv_offset_fix, bool, 0664);
+ MODULE_PARM_DESC(xbmc_dv_offset_fix, "Correct the fixed code offset of display-led DV");
++static int xbmc_dv_fix_tier;
++module_param(xbmc_dv_fix_tier, int, 0444);
++MODULE_PARM_DESC(xbmc_dv_fix_tier, "Where the DV fixes act: 0 nowhere, 1 when turned on, 2 tested, on");
+ 
+ #include "dv_source_transport.h"
+ 
+@@ -11940,8 +11944,10 @@ int amdv_control_path(struct vframe_s *vf, struct vframe_s *vf_2,
+ 		    dolby_vision_ll_policy == DOLBY_VISION_LL_DISABLE) {
+ 			u8 *film = (u8 *)new_m_dovi_setting.input[0].in_md;
+ 			int film_size = new_m_dovi_setting.input[0].in_md_size;
+-			/* display-led in video priority on G12B, core3 in mode 5 */
+-			bool display_led = flag >= 0 && is_meson_g12b_cpu() &&
++			/* display-led in video priority, core3 in mode 5, on a SoC
++			 * the fixes may act on (dv_fix_tier)
++			 */
++			bool display_led = flag >= 0 && dv_fix_active() &&
+ 				pri_mode == V_PRIORITY &&
+ 				dolby_vision_mode == AMDV_OUTPUT_MODE_IPT_TUNNEL &&
+ 				!get_operate_mode() &&
+@@ -18999,6 +19005,9 @@ static int amdolby_vision_probe(struct platform_device *pdev)
+ 		}
+ 	}
+ 	amdv_addr();
++	xbmc_dv_fix_tier = dv_fix_tier();
++	xbmc_dv_offset_fix = xbmc_dv_fix_tier == 2;
++	pr_info("amdv: DV fix tier %d\n", xbmc_dv_fix_tier);
+ 	amdv_init_receiver(pdev);
+ 	amdv_create_inst();
+ 	init_waitqueue_head(&devp->dv_queue);
+diff --git a/drivers/media/enhancement/amdolby_vision/dv_source_transport.h b/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
+index 92406e0..bfd53e3 100644
+--- a/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
++++ b/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
+@@ -288,6 +288,39 @@ static void dv_src_lift_lut(u32 *tm_lut_i)
+ /* What the cores do with display-led DV (enum dv_output in amdv.h). */
+ enum dv_output dv_pending_output, dv_applied_output;
+ 
++/*
++ * Where the fixes may act. Both run in the shared v2_stb path (stb 2.6
++ * multi_control_path) and only change values that path already writes:
++ * core1a (0x3300), core2a (0x3400), core3 (0x3600, one slice) and, on T7,
++ * core2c, which takes core2a's values every frame anyway. No other DV core
++ * register is touched. The one new write, the post-blend colour 0x3968, is
++ * the register Amlogic's own code sets on these SoCs (not on S5).
++ * The SoC must be both the one the DV driver was probed for and the silicon
++ * (get_cpu_type(), never get_cpu_major_id(): TL1 on G12B rev B).
++ * 2 tested: on by default. 1 exposed: off until Kodi turns it on.
++ * 0 everything else (S5, T3X hw5, TV SoCs, TV mode, GXM, TXLX, TM2): the
++ *   release's path, nothing written, no snapshot.
++ */
++static int dv_fix_tier(void)
++{
++	if (is_aml_g12() && is_meson_g12b_cpu())
++		return 2;
++	if ((is_aml_g12() && (is_meson_g12a_cpu() || is_meson_sm1_cpu())) ||
++	    (is_aml_sc2() && is_meson_sc2_cpu()) ||
++	    (is_aml_s4d() && is_meson_s4d_cpu()) ||
++	    (is_aml_s7d() && is_meson_s7d_cpu()) ||
++	    (is_aml_s6() && is_meson_s6_cpu()) ||
++	    (is_aml_t7_stbmode() && is_meson_t7_cpu()))
++		return 1;
++	return 0;
++}
++
++/* a T7 may switch to its TV core later: the fixes are STB-path only */
++static bool dv_fix_active(void)
++{
++	return READ_ONCE(xbmc_dv_fix_tier) > 0 && !is_aml_tvmode();
++}
++
+ /*
+  * Colour of the area without video, 8 bits each: 16 in YCC, as in the film.
+  * The register is left as found unless the film's YCC is on the output; the
+@@ -379,8 +412,8 @@ static bool dv_lib_patch(struct m_dovi_setting_s *setting, const u8 *film,
+ 	bool was_patched = dv_lib_patched;
+ 	s64 white = 0;
+ 
+-	/* G12B only: elsewhere no snapshot either, the release's path */
+-	if (!is_meson_g12b_cpu()) {
++	/* tier 0: no snapshot either, the release's path */
++	if (!dv_fix_active()) {
+ 		dv_pending_output = DV_OUT_LIB;
+ 		dv_pending_black_ycc = false;
+ 		return false;
