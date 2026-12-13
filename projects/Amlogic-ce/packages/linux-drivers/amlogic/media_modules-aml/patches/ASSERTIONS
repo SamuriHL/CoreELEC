@@ -106,3 +106,7 @@ drivers/frame_provider/decoder/h265/vh265.c:pic->dv_au_key = hevc_ba->cur_pic->d
 drivers/frame_provider/decoder/h265/vh265.c:hevc->dv_key_new_cvs = true;:1
 drivers/frame_provider/decoder/h265/vh265.c:vf->dv_au_key = pic->dv_au_key;:1
 drivers/frame_provider/decoder/h265/vh265.c:hevc->dv_key_on = is_meson_g12b_cpu() || is_meson_s6_cpu();:1
+# 0015: ES mode too: an undecoded B before the second decoded anchor shows the first anchor (gate vc1_validated_on)
+drivers/frame_provider/decoder/vc1/vvc1.c:} else if (vc1_validated_on &&:1
+drivers/frame_provider/decoder/vc1/vvc1.c:} else if (decode_order &&:0
+drivers/frame_provider/decoder/vc1/vvc1.c:(in ES mode too: disc start, seek, jump).:1

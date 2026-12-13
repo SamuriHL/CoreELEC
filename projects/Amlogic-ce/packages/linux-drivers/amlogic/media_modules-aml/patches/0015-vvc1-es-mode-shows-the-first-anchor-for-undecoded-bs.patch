@@ -1,0 +1,36 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sun, 13 Dec 2026 20:00:00 -0500
+Subject: [PATCH] vvc1: ES mode shows the first anchor for undecoded Bs
+
+A stream that opens on one decoded anchor and then skips only has B
+pictures after the skips that the firmware leaves undecoded until a
+second anchor is decoded. 0005 shows the first anchor in their place,
+but only with decode-order times (KEYFRAME_PTS_ONLY: MKV VfW, AVI).
+In ES mode (Blu-ray m2ts, param 0) the skips are in refs[] as well on
+S6 and G12B, so refs[0] is set and the unwritten B buffer goes out: a
+green or garbage flash at every decoder start in a static shot (disc
+start, chapter jump, seek).
+
+Apply the repair whenever skips are taken into refs[] (vc1_validated
+on), in either mode. The B keeps its own time: in ES mode that is its
+display time. Elsewhere (vc1_validated off) skips are not taken, refs[0]
+is set only after two decoded anchors, and the path is unchanged.
+---
+--- a/drivers/frame_provider/decoder/vc1/vvc1.c
++++ b/drivers/frame_provider/decoder/vc1/vvc1.c
+@@ -1316,12 +1316,13 @@ static irqreturn_t vvc1_isr_thread_handler(int irq, void *dev_id)
+ 						hw->buf_use[hw->decoding_index]--;
+ 						vc1_print(0, VC1_DEBUG_DETAIL,"%s: decoding_index %d, buf_use %d\n",
+ 							__func__, hw->decoding_index, hw->buf_use[hw->decoding_index]);
+-					} else if (decode_order &&
++					} else if (vc1_validated_on &&
+ 						hw->anchors_decoded < 2) {
+ 						/*
+ 						 * The firmware leaves a B undecoded until
+ 						 * two anchors are decoded. Both anchors are
+-						 * the first one then: show it in its place.
++						 * the first one then: show it in its place
++						 * (in ES mode too: disc start, seek, jump).
+ 						 */
+ 						repeat = hw->ref_pic[1];
+ 						repeat.picture_type = B_PICTURE;
