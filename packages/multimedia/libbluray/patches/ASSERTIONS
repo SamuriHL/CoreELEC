@@ -233,3 +233,5 @@ src/libbluray/bluray.c:_bdj_pt_release_at_seek(bd);:1
 src/libbluray/bluray.c:_bdj_pt_release(bd, bd->bdj_pt_seq, 0);:1
 # 56 a user-timeout draw is shown at once (takes 15's "gc->render_pts = -1;" to 5)
 src/libbluray/decoders/graphics_controller.c:* (libbluray-15): it is shown at once */:1
+# 57 (Java): AWT key and mouse events stamped in disc time
+src/libbluray/bdj/java/java/awt/BDJHelper.java:long when = org.videolan.DiscTime.currentTimeMillis();:2
