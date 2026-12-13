@@ -1,0 +1,742 @@
+From: v-lix <280294695+v-lix@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 12:00:00 -0500
+Subject: [PATCH] amdv: fix display-led DV's code offset, add the film's format
+
+Port of pannal/linux-amlogic#43 (v-lix, 37cc5fe46e, amdolby_vision on
+4.9) to the 5.15 amdv v2_stb path. Cause (the PR's measurements on the
+S922X): the library has core1 take the composed picture to linear light
+and back, core3 pack it, and the chip cuts results off instead of
+rounding; some curve factors are 4095 for 1.0. Display-led output ends
+2-4 of 4096 codes low in luma above black and off in chroma.
+
+xbmc_dv_offset_fix (Y): the luma codes go into core1's and core2's
+intensity curves (all entries but zero, 4095 factors become 4096),
+the chroma codes into core3's output offsets. Core1 keeps CVM on.
+xbmc_dv_source_transport (N): native DV only (xbmc_dv_source_native,
+written by Kodi; N for an RPU Kodi made from HDR10+). Core1 only
+composes, core3 packs in mode 1, core2's matrices and curves are
+derived from the film's header, the metadata carry the film's own
+matrices and signal description, and the area without video gets the
+film's black. xbmc_dv_source_applied (RO): the film's format is out.
+
+Adapted: dovi_setting_s -> m_dovi_setting_s (core1[0]); our stb 2.6
+library is the PR's "newer" (dovi5) case (core3 mode 5, b2a), so the
+older library's branches are out; the library gets its own values back
+before every multi_control_path call; the dummy black is saved and put
+back instead of assumed; the core3 chroma fix only on the library's
+neutral 0x800 offsets (else the library's way, logged once). Gate:
+G12B, video priority, IPT tunnel, operate_mode 0, no LL/diag/cert/
+bypass flags. Other SoCs, player-led, HDR10/SDR/VS10 outputs and the
+HDMI-in branch: unchanged (bookkeeping only, no register differs).
+The PR's tools/test-dv-*.py harnesses are left out: no such harness
+here. dv_source_transport.h is the PR's original work on the GPL
+host-side registers and the ETSI GS CCM 001 header.
+---
+diff --git a/drivers/media/enhancement/amdolby_vision/amdv.c b/drivers/media/enhancement/amdolby_vision/amdv.c
+index 772f781..6463fdf 100644
+--- a/drivers/media/enhancement/amdolby_vision/amdv.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv.c
+@@ -309,6 +309,22 @@ bool dolby_vision_use_source_meta_levels = true;
+ module_param(dolby_vision_use_source_meta_levels, bool, 0664);
+ MODULE_PARM_DESC(dolby_vision_use_source_meta_levels, "\n dolby_vision_use_source_meta_levels\n");
+ 
++/* Display-led DV in video priority on G12B (dv_source_transport.h) */
++static bool xbmc_dv_source_native;
++module_param(xbmc_dv_source_native, bool, 0664);
++MODULE_PARM_DESC(xbmc_dv_source_native, "The DV metadata are the film's own, not an RPU Kodi made");
++static bool xbmc_dv_source_transport;
++module_param(xbmc_dv_source_transport, bool, 0664);
++MODULE_PARM_DESC(xbmc_dv_source_transport, "Send display-led native DV in the film's own colour format");
++static bool xbmc_dv_source_applied;
++module_param(xbmc_dv_source_applied, bool, 0444);
++MODULE_PARM_DESC(xbmc_dv_source_applied, "The film's own colour format is on the output now");
++static bool xbmc_dv_offset_fix = true;
++module_param(xbmc_dv_offset_fix, bool, 0664);
++MODULE_PARM_DESC(xbmc_dv_offset_fix, "Correct the fixed code offset of display-led DV");
++
++#include "dv_source_transport.h"
++
+ #define DV_NAME_LEN_MAX 32
+ 
+ #define TV_DMA_TBL_SIZE 3754
+@@ -11494,29 +11510,31 @@ static size_t reverse_dv_meta(
+ }
+ 
+ // replace core register format meta levels in core_meta with orig meta from source.
+-static void source_meta_copy(
++// source_header: also describe the signal with the source's own fields and matrices.
++static bool source_meta_copy(
+ 	unsigned char* orig_meta_buffer,
+ 	size_t orig_meta_size,
+-	struct md_reg_ipcore3 *core_meta)
++	struct md_reg_ipcore3 *core_meta,
++	bool source_header)
+ {
+ 	size_t reversed_meta_size = 0;
+ 
+ 	if (!orig_meta_buffer || !core_meta) {
+ 		pr_err("source_meta_copy: Invalid input parameters (null pointers)\n");
+-		return;
++		return false;
+ 	}
+ 
+ 	// Check if orig_meta_size is valid and includes num_ext_blocks
+ 	if (orig_meta_size < ETSI_META_OFFSET + 1) {
+ 		pr_err("source_meta_copy: Invalid orig_meta_size (%zu) < ETSI_META_OFFSET (%d)\n", orig_meta_size, ETSI_META_OFFSET);
+-		return;
++		return false;
+ 	}
+ 
+ 	// reverse the metadata formatting from register format back to ETSI format.
+ 	reversed_meta_size = reverse_dv_meta(reversed_meta_buffer, core_meta);
+ 	if (reversed_meta_size == 0) {
+ 		pr_err("source_meta_copy: Could not reverse dv metadata.\n");
+-		return;
++		return false;
+ 	}
+ 
+ 	if ((debug_dolby & 4) && dump_enable)
+@@ -11524,6 +11542,12 @@ static void source_meta_copy(
+ 
+ 	// Copy DM meta up to but excluding num_ext_blocks
+ 	memcpy(combo_meta_buffer, reversed_meta_buffer, ETSI_META_OFFSET);
++	if (source_header) {
++		memcpy(combo_meta_buffer + DV_SRC_MD_YCC2RGB,
++		       orig_meta_buffer + DV_SRC_MD_YCC2RGB,
++		       DV_SRC_MD_MIN_PQ - DV_SRC_MD_YCC2RGB);
++		combo_meta_buffer[DV_SRC_MD_CHROMA] = 1; /* the tunnel is 4:2:2 */
++	}
+ 
+ 	// Copy num_ext_blocks + extension metadata blocks from source
+ 	memcpy(combo_meta_buffer + ETSI_META_OFFSET, orig_meta_buffer + ETSI_META_OFFSET, orig_meta_size - ETSI_META_OFFSET);
+@@ -11532,7 +11556,7 @@ static void source_meta_copy(
+ 		dump_buffer("combined metadata", combo_meta_buffer, orig_meta_size);
+ 
+ 	// push back into the core format raw_metadata.
+-	prepare_dv_meta(core_meta, combo_meta_buffer, orig_meta_size);
++	return prepare_dv_meta(core_meta, combo_meta_buffer, orig_meta_size) > 0;
+ }
+ 
+ /*vf: display on vd1, vf_2: dislpay on vd2*/
+@@ -11889,6 +11913,7 @@ int amdv_control_path(struct vframe_s *vf, struct vframe_s *vf_2,
+ 	if (debug_dolby & 0x400)
+ 		do_gettimeofday(&start);
+ 
++	dv_lib_restore(&new_m_dovi_setting);
+ 	if (is_aml_stb_hdmimode() && dv_inst_valid(hdmi_inst_id) &&
+ 		hdmi_path_id <= NUM_IPCORE1) {
+ 		/*new_m_dovi_setting.set_priority = V_PRIORITY;*/
+@@ -11901,6 +11926,8 @@ int amdv_control_path(struct vframe_s *vf, struct vframe_s *vf_2,
+ 				(&new_m_dovi_setting.md_reg3,
+ 				 dv_inst[hdmi_inst_id].md_buf[dv_inst[inst_id_1].current_id],
+ 				 new_m_dovi_setting.input[hdmi_path_id].in_md_size);
++		if (flag >= 0)
++			dv_lib_patch(&new_m_dovi_setting, NULL, NULL, false, flag);
+ 	} else {
+ 		if ((debug_dolby & 4) && dump_enable_f(inst_id_1))
+ 			dump_buffer("original md_buf", new_m_dovi_setting.input[0].in_md, new_m_dovi_setting.input[0].in_md_size);
+@@ -11910,8 +11937,37 @@ int amdv_control_path(struct vframe_s *vf, struct vframe_s *vf_2,
+ 		// Override the dovi.ko metadata levels with the original from source
+ 		if (dst_format == FORMAT_DOVI &&
+ 		    new_m_dovi_setting.input[0].src_format == FORMAT_DOVI &&
+-		    dolby_vision_ll_policy == DOLBY_VISION_LL_DISABLE)
+-			source_meta_copy(new_m_dovi_setting.input[0].in_md, new_m_dovi_setting.input[0].in_md_size, &new_m_dovi_setting.md_reg3);
++		    dolby_vision_ll_policy == DOLBY_VISION_LL_DISABLE) {
++			u8 *film = (u8 *)new_m_dovi_setting.input[0].in_md;
++			int film_size = new_m_dovi_setting.input[0].in_md_size;
++			/* display-led in video priority on G12B, core3 in mode 5 */
++			bool display_led = flag >= 0 && is_meson_g12b_cpu() &&
++				pri_mode == V_PRIORITY &&
++				dolby_vision_mode == AMDV_OUTPUT_MODE_IPT_TUNNEL &&
++				!get_operate_mode() &&
++				!new_m_dovi_setting.dovi_ll_enable &&
++				!new_m_dovi_setting.diagnostic_enable &&
++				!(dolby_vision_flags & (FLAG_CERTIFICATION |
++					FLAG_BYPASS_CSC | FLAG_BYPASS_CVM |
++					FLAG_FORCE_RGB_OUTPUT | FLAG_FORCE_DV_LL)) &&
++				reverse_dv_meta(reversed_meta_buffer,
++						&new_m_dovi_setting.md_reg3);
++			bool film_format = flag >= 0 &&
++				dv_lib_patch(&new_m_dovi_setting,
++					     dv_src_film(film, film_size, display_led),
++					     reversed_meta_buffer, display_led, flag);
++
++			if (!source_meta_copy(film, film_size,
++					      &new_m_dovi_setting.md_reg3,
++					      film_format) && film_format) {
++				/* The TV would decode the film's format as IPT. */
++				dv_lib_restore(&new_m_dovi_setting);
++				dv_lib_patch(&new_m_dovi_setting, NULL, NULL,
++					     display_led, flag);
++			}
++		} else if (flag >= 0) {
++			dv_lib_patch(&new_m_dovi_setting, NULL, NULL, false, flag);
++		}
+ 	}
+ 	if (debug_dolby & 0x400) {
+ 		do_gettimeofday(&end);
+@@ -11975,7 +12031,10 @@ int amdv_control_path(struct vframe_s *vf, struct vframe_s *vf_2,
+ 		new_m_dovi_setting.input[0].src_format == FORMAT_DOVI) {
+ 		pr_dv_dbg("dv source but metadata checked as el, force as sdr source\n");
+ 		new_m_dovi_setting.input[0].src_format = FORMAT_SDR;
++		dv_lib_restore(&new_m_dovi_setting);
+ 		flag = p_funcs_stb->multi_control_path(&new_m_dovi_setting);
++		if (flag >= 0)
++			dv_lib_patch(&new_m_dovi_setting, NULL, NULL, false, flag);
+ 	}
+ 
+ 	if (flag >= 0) {
+diff --git a/drivers/media/enhancement/amdolby_vision/amdv.h b/drivers/media/enhancement/amdolby_vision/amdv.h
+index 02a21f8..fec5f3e 100644
+--- a/drivers/media/enhancement/amdolby_vision/amdv.h
++++ b/drivers/media/enhancement/amdolby_vision/amdv.h
+@@ -838,6 +838,13 @@ extern int hdmi_path_id;
+ extern u32 dv_cert_graphic_width;
+ extern u32 dv_cert_graphic_height;
+ extern bool force_set_lut;
++/* display-led DV on G12B: the library's way, its offset fixed, or the
++ * film's own format (dv_source_transport.h)
++ */
++enum dv_output { DV_OUT_LIB, DV_OUT_CORRECTED, DV_OUT_FILM };
++extern enum dv_output dv_pending_output, dv_applied_output;
++void dv_src_output_applied(void);
++void dv_output_disabled(void);
+ extern int use_target_lum_from_cfg;
+ extern s16 brightness_off[8][2];
+ extern bool disable_aoi;
+diff --git a/drivers/media/enhancement/amdolby_vision/amdv_hw.c b/drivers/media/enhancement/amdolby_vision/amdv_hw.c
+index fe9b1cd..997c5e4 100644
+--- a/drivers/media/enhancement/amdolby_vision/amdv_hw.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv_hw.c
+@@ -1669,6 +1669,9 @@ static int dv_core1a_set(u32 dm_count,
+ 
+ 	if (stb_core_setting_update_flag & CP_FLAG_CHANGE_TC)
+ 		set_lut = true;
++	/* The library does not announce the curves dv_lib_patch() put in. */
++	if (dv_pending_output != dv_applied_output)
++		set_lut = true;
+ 
+ 	if (debug_dolby & 2)
+ 		pr_dv_dbg("core1a cnt %d %d,flag 0x%x,reset %d,size %dx%d,%x\n",
+@@ -1761,10 +1764,14 @@ static int dv_core1a_set(u32 dm_count,
+ 		bypass_flag |= 1 << 1;
+ 	if (dolby_vision_flags & FLAG_BYPASS_CVM)
+ 		bypass_flag |= 1 << 2;
+-	if (need_skip_cvm(0))
++	/* The offset fix is in the CVM curves, so they have to run for it. */
++	if (need_skip_cvm(0) && dv_pending_output != DV_OUT_CORRECTED)
+ 		bypass_flag |= 1 << 2;
+ 	if (el_41_mode)
+ 		bypass_flag |= 1 << 3;
++	/* the film's own format: core1 only composes */
++	if (dv_pending_output == DV_OUT_FILM)
++		bypass_flag |= (1 << 1) | (1 << 2);
+ 
+ 	VSYNC_WR_DV_REG(AMDV_CORE1A_REG_START + 1,
+ 		0x70 | bypass_flag); /* bypass CVM and/or CSC */
+@@ -3242,8 +3249,10 @@ static int dv_core3_set
+ 	/*   03- Deep color SDR, RGB 10 bit 444 Gamma*/
+ 	/*   04- SDR, RGB 8 bit 444 Gamma*/
+ 	/*   05- YCC 12bit tunneled over RGB 8 bit 444, DV output*/
++	/* the film's own format needs the mode that packs without converting */
+ 	if (multi_dv_mode &&
+ 	    dolby_vision_ll_policy == DOLBY_VISION_LL_DISABLE &&
++	    dv_pending_output != DV_OUT_FILM &&
+ 	    (cur_dv_mode == AMDV_OUTPUT_MODE_IPT_TUNNEL ||
+ 	    cur_dv_mode == AMDV_OUTPUT_MODE_IPT)) {
+ 		/*v2.5 sink-led: output operating mode =  5 */
+@@ -3529,6 +3538,17 @@ void apply_stb_core_settings(dma_addr_t dma_paddr,
+ 		dovi_ll_enable = new_m_dovi_setting.dovi_ll_enable;
+ 		diagnostic_enable = new_m_dovi_setting.diagnostic_enable;
+ 	}
++	if (dv_pending_output != dv_applied_output) {
++		/* Picture, graphics, packing and metadata switch together. */
++		mask |= 7;
++		force_set_lut = true;
++	}
++	/* The graphics curves from dv_lib_patch() are always valid, and may
++	 * have changed without the library saying so.
++	 */
++	if (dv_pending_output != DV_OUT_LIB &&
++	    memcmp(p_dm_lut2, p_dm_lut2_last, sizeof(*p_dm_lut2)))
++		force_set_lut = true;
+ 	if (multi_dv_mode && cur_core_switch) {
+ 		h_size[1] = (frame_size >> 16) & 0xffff;
+ 		v_size[1] = frame_size & 0xffff;
+@@ -3720,7 +3740,8 @@ void apply_stb_core_settings(dma_addr_t dma_paddr,
+ 		}
+ 
+ 		/* revert the core2 lut as last corret one when const case */
+-		if (stb_core2_const_flag)
++		if (stb_core2_const_flag && dv_pending_output == DV_OUT_LIB &&
++		    dv_applied_output == DV_OUT_LIB)
+ 			memcpy(p_dm_lut2,
+ 			       p_dm_lut2_last,
+ 			       sizeof(struct dm_lut_ipcore));
+@@ -3865,6 +3886,7 @@ void apply_stb_core_settings(dma_addr_t dma_paddr,
+ 		}
+ #endif
+ 	}
++	dv_src_output_applied();
+ 	stb_core_setting_update_flag = 0;
+ 	update_flag_more = update_bk;
+ }
+@@ -6408,6 +6430,7 @@ void enable_amdv_v2_stb(int enable)
+ 				DOLBY_VISION_LL_DISABLE;
+ 			stb_core_setting_update_flag = CP_FLAG_CHANGE_ALL;
+ 			stb_core2_const_flag = false;
++			dv_output_disabled();
+ 			pr_dv_dbg("DV turn off\n");
+ 
+ 			VSYNC_WR_DV_REG(VIU_SW_RESET, 3 << 9);
+diff --git a/drivers/media/enhancement/amdolby_vision/dv_source_transport.h b/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
+new file mode 100644
+index 0000000..ba9db0a
+--- /dev/null
++++ b/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
+@@ -0,0 +1,445 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef DV_SOURCE_TRANSPORT_H
++#define DV_SOURCE_TRANSPORT_H
++
++#include <asm/unaligned.h>
++#include <linux/math64.h>
++
++/*
++ * Display-led Dolby Vision in the film's own colour format.
++ *
++ * The library converts the composed picture to linear light and back before it
++ * goes to the TV. With source transport core1 only composes the picture, core3
++ * only packs it, and the TV gets the film's own matrices in the metadata.
++ * Graphics are blended in front of core3, so core2 has to produce the film's
++ * format too: its two matrices and its curves are rewritten.
++ *
++ * All of it is one m_dovi_setting_s, so the cores and the metadata change on
++ * the same frame.
++ *
++ * Without it the library's way stays, only with the small fixed code offset of
++ * that way corrected: see dv_lib_patch() at the end.
++ *
++ * Ported from pannal/linux-amlogic#43 (v-lix, amdolby_vision, 4.9) to the
++ * 5.15 amdv v2_stb path. Our stb 2.6 library is that PR's "newer" (dovi5)
++ * case: display-led core3 runs mode 5 (YCC tunnel) and core3's b2a converts
++ * core2's LMS, so the older library's branches are left out.
++ */
++
++#define DV_SRC_Q 24		/* fixed point of the matrices in this file */
++
++/* 71-byte ETSI GS CCM 001 display management header, big endian */
++#define DV_SRC_MD_YCC2RGB 2	/* 9 x s16, 1/8192 */
++#define DV_SRC_MD_OFFSET 20	/* 3 x u32, 1/2^28 */
++#define DV_SRC_MD_RGB2LMS 32	/* 9 x s16, 1/16384 */
++#define DV_SRC_MD_EOTF 50	/* u16, then 8 bytes of parameters */
++#define DV_SRC_MD_DEPTH 60
++#define DV_SRC_MD_SPACE 61	/* 0 YCC, 2 IPT */
++#define DV_SRC_MD_CHROMA 62	/* 0 4:2:0, 1 4:2:2 */
++#define DV_SRC_MD_RANGE 63
++#define DV_SRC_MD_MIN_PQ 64	/* first byte after the signal description */
++#define DV_SRC_MD_SIZE 71
++
++#define DV_SRC_LUT 512		/* each curve: 256 words, two 15-bit samples */
++
++/* amdv_hw.c's CP_FLAG_CHANGE_TC2 and CP_FLAG_CONST_TC2 (stb 2.6 values) */
++#define DV_SRC_CP_CHANGE_TC2 0x000200
++#define DV_SRC_CP_CONST_TC2 0x200000
++
++/* core3's chroma offsets as the library writes them for mode 5 */
++#define DV_SRC_CORE3_CHROMA_OFF 0x800
++
++/*
++ * Core1 input registers for both bypass bits (measured on the S922X against an
++ * integer ETSI composer): no range expansion, and the one luma and two chroma
++ * codes the chip subtracts added back. Luma is then exact.
++ */
++#define DV_SRC_FRAME_FMT1 0x00100100
++#define DV_SRC_FRAME_FMT2 0x07feffff
++#define DV_SRC_PIXEL_DEF 0x000007fe
++
++static bool dv_src_header_ok(const u8 *md)
++{
++	u8 space = md[DV_SRC_MD_SPACE];
++
++	return get_unaligned_be16(md + DV_SRC_MD_EOTF) == 0xffff &&
++		!get_unaligned_be64(md + DV_SRC_MD_EOTF + 2) &&
++		md[DV_SRC_MD_DEPTH] == 12 && md[DV_SRC_MD_CHROMA] == 0 &&
++		md[DV_SRC_MD_RANGE] == 1 && (space == 0 || space == 2) &&
++		get_unaligned_be32(md + DV_SRC_MD_OFFSET) == (space ? 0 : 1 << 24) &&
++		get_unaligned_be32(md + DV_SRC_MD_OFFSET + 4) == 1 << 27 &&
++		get_unaligned_be32(md + DV_SRC_MD_OFFSET + 8) == 1 << 27;
++}
++
++/*
++ * The source metadata, if the output may carry the film's own format. For an
++ * RPU that Kodi made from HDR10+ there is none: it takes the library's way.
++ */
++static const u8 *dv_src_film(const u8 *md, int size, bool display_led)
++{
++	return display_led && READ_ONCE(xbmc_dv_source_transport) &&
++		READ_ONCE(xbmc_dv_source_native) &&
++		md && size >= DV_SRC_MD_SIZE ? md : NULL;
++}
++
++static void dv_src_md_matrix(const u8 *md, int pos, int bits, s64 m[9])
++{
++	int i;
++
++	for (i = 0; i < 9; i++)
++		m[i] = (s64)(s16)get_unaligned_be16(md + pos + i * 2) *
++			(1 << (DV_SRC_Q - bits));
++}
++
++/* Inverse of a header matrix; false when it is close to singular. */
++static bool dv_src_md_inverse(const u8 *md, int pos, int bits, s64 m[9])
++{
++	s64 c[9], det;
++	int i, j;
++
++	for (i = 0; i < 9; i++)
++		c[i] = (s16)get_unaligned_be16(md + pos + i * 2);
++	det = c[0] * (c[4] * c[8] - c[5] * c[7]) -
++	      c[1] * (c[3] * c[8] - c[5] * c[6]) +
++	      c[2] * (c[3] * c[7] - c[4] * c[6]);
++	if ((det < 0 ? -det : det) < 1LL << (3 * bits - 8))
++		return false;
++	for (i = 0; i < 3; i++)
++		for (j = 0; j < 3; j++) {
++			int r1 = (j + 1) % 3, r2 = (j + 2) % 3;
++			int c1 = (i + 1) % 3, c2 = (i + 2) % 3;
++			s64 cof = c[r1 * 3 + c1] * c[r2 * 3 + c2] -
++				  c[r1 * 3 + c2] * c[r2 * 3 + c1];
++
++			/* |cof| <= 2^31: cof * 2^(bits + Q) / det without overflow */
++			m[i * 3 + j] = div64_s64(cof * (1LL << 31),
++						 det >> (bits + DV_SRC_Q - 31));
++			if (m[i * 3 + j] >= 16LL << DV_SRC_Q ||
++			    m[i * 3 + j] <= -(16LL << DV_SRC_Q))
++				return false;
++		}
++	return true;
++}
++
++/*
++ * Core registers: s16 pairs, low half first; the last word is the ninth
++ * coefficient and, in its high half, the number of fraction bits.
++ */
++static bool dv_src_unpack(const u32 *reg, s64 m[9])
++{
++	u32 shift = reg[4] >> 16;
++	int i;
++
++	if (shift > 15)
++		return false;
++	for (i = 0; i < 9; i++)
++		m[i] = (s64)(s16)(reg[i / 2] >> (i & 1 ? 16 : 0)) *
++			(1 << (DV_SRC_Q - shift));
++	return true;
++}
++
++static bool dv_src_pack(u32 *reg, const s64 m[9])
++{
++	s64 peak = 0;
++	int shift, i;
++
++	for (i = 0; i < 9; i++)
++		peak = max_t(s64, peak, m[i] < 0 ? -m[i] : m[i]);
++	for (shift = 15; shift >= 10; shift--)
++		if (peak >> (DV_SRC_Q - shift) < 32767)
++			break;
++	if (shift < 10)
++		return false;
++	memset(reg, 0, 5 * sizeof(*reg));
++	for (i = 0; i < 9; i++) {
++		s64 v = (m[i] + (1 << (DV_SRC_Q - shift - 1))) >> (DV_SRC_Q - shift);
++
++		reg[i / 2] |= (u32)(u16)v << (i & 1 ? 16 : 0);
++	}
++	reg[4] |= (u32)shift << 16;
++	return true;
++}
++
++static void dv_src_mul(const s64 a[9], const s64 b[9], s64 out[9])
++{
++	s64 t[9];
++	int i, j;
++
++	for (i = 0; i < 3; i++)
++		for (j = 0; j < 3; j++)
++			t[i * 3 + j] = (a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] +
++				a[i * 3 + 2] * b[6 + j] +
++				(1 << (DV_SRC_Q - 1))) >> DV_SRC_Q;
++	memcpy(out, t, sizeof(t));
++}
++
++/*
++ * Graphics in the film's format. The TV computes
++ *   lms = film_lms * pq_to_linear(film_ycc2rgb * (code - offset))
++ * and has to end up at the lms the library's registers and header give, so:
++ *   rgb to lms  = inv(film_lms) * lib_lms * core3 b2a * a2b
++ *   lms to code = inv(film_ycc2rgb)
++ * *white returns the luma of PQ 1.0, the scale of the brightness curve.
++ */
++static bool dv_src_core2_matrices(struct dm_reg_ipcore2 *reg2,
++				  const struct dm_reg_ipcore3 *reg3,
++				  const u8 *film, const u8 *lib, s64 *white)
++{
++	s64 m[9], t[9], c2d[9];
++
++	if (!dv_src_md_inverse(film, DV_SRC_MD_YCC2RGB, 13, c2d) ||
++	    !dv_src_md_inverse(film, DV_SRC_MD_RGB2LMS, 14, m))
++		return false;
++	dv_src_md_matrix(lib, DV_SRC_MD_RGB2LMS, 14, t);
++	dv_src_mul(m, t, m);
++	if (!dv_src_unpack(&reg3->b2a_coeff1, t))
++		return false;
++	dv_src_mul(m, t, m);
++	if (!dv_src_unpack(&reg2->a2b_coeff1, t))
++		return false;
++	dv_src_mul(m, t, m);
++	*white = c2d[0] + c2d[1] + c2d[2];
++	/* 219/256 for YCC and 1 for IPT; leave room for other films */
++	if (*white < 1LL << (DV_SRC_Q - 1) || *white > 9LL << (DV_SRC_Q - 3))
++		return false;
++	return dv_src_pack(&reg2->a2b_coeff1, m) &&
++		dv_src_pack(&reg2->c2d_coeff1, c2d);
++}
++
++/* One curve read at index * step / 2^Q, as index-scaled samples. */
++static s64 dv_src_lut_read(const u32 *lut, int i, s64 step)
++{
++	s64 pos = min_t(s64, i * step, (s64)(DV_SRC_LUT - 1) << DV_SRC_Q);
++	int n = pos >> DV_SRC_Q, next = min_t(int, n + 1, DV_SRC_LUT - 1);
++	s64 a = (lut[n / 2] >> (n & 1 ? 15 : 0)) & 0x7fff;
++	s64 b = (lut[next / 2] >> (next & 1 ? 15 : 0)) & 0x7fff;
++
++	return (a << DV_SRC_Q) + (b - a) * (pos & ((1 << DV_SRC_Q) - 1));
++}
++
++static void dv_src_lut_map(u32 *out, const u32 *in, s64 step, s64 gain, u32 offset)
++{
++	int i;
++
++	for (i = 0; i < DV_SRC_LUT; i++) {
++		s64 v = ((dv_src_lut_read(in, i, step) >> 8) * (gain >> 8) +
++			 (1LL << (2 * DV_SRC_Q - 17))) >> (2 * DV_SRC_Q - 16);
++
++		if (!(i & 1))
++			out[i / 2] = 0;
++		out[i / 2] |= (u32)min_t(s64, v + offset, 0x7fff) << (i & 1 ? 15 : 0);
++	}
++}
++
++/*
++ * Behind the matrices core2 computes, from intensity I and saturation S,
++ *   I' = tm_i[I] * tm_s[S],  chroma' = chroma * sm_i[I] * sm_s[S]
++ * In the film's luma a grey of intensity I is white * I, plus the offset on the
++ * output. Saturation has no exact counterpart; the ratios fit a chart of
++ * saturated graphics colours best (YCC chroma is smaller than IPT's).
++ */
++static void dv_src_core2_lut(struct dm_lut_ipcore *out,
++			     const struct dm_lut_ipcore *in, s64 white,
++			     u32 offset, bool ipt)
++{
++	const s64 one = 1LL << DV_SRC_Q;
++	s64 step_i = div64_s64(one * one, white);
++	s64 step_s = !ipt ? one * 4 / 3 : one * 3 / 4;
++
++	dv_src_lut_map(out->tm_lut_i, in->tm_lut_i, step_i, white, offset);
++	dv_src_lut_map(out->tm_lut_s, in->tm_lut_s, step_s, one, 0);
++	dv_src_lut_map(out->sm_lut_i, in->sm_lut_i, step_i, one, 0);
++	dv_src_lut_map(out->sm_lut_s, in->sm_lut_s, step_s, one, 0);
++	memcpy(out->g_2_l, in->g_2_l, sizeof(out->g_2_l));
++}
++
++/*
++ * The factors of a curve: 4096 is 1.0, but the library also writes 4095 for
++ * it, which costs a code because the chip cuts the product off.
++ */
++static void dv_src_unity_lut(u32 *lut)
++{
++	int i;
++
++	for (i = 0; i < DV_SRC_LUT / 2; i++) {
++		if ((lut[i] & 0x7fff) == 4095)
++			lut[i] += 1;
++		if (((lut[i] >> 15) & 0x7fff) == 4095)
++			lut[i] += 1 << 15;
++	}
++}
++
++/* Two 12-bit codes more for every intensity but black. */
++static void dv_src_lift_lut(u32 *tm_lut_i)
++{
++	int i, shift;
++
++	for (i = 0; i < DV_SRC_LUT / 2; i++)
++		for (shift = 0; shift <= 15; shift += 15) {
++			u32 v = (tm_lut_i[i] >> shift) & 0x7fff;
++
++			if (!v)
++				continue;
++			tm_lut_i[i] &= ~(0x7fffU << shift);
++			tm_lut_i[i] |= min_t(u32, v + 2, 0x7fff) << shift;
++		}
++}
++
++/* What the cores do with display-led DV (enum dv_output in amdv.h). */
++enum dv_output dv_pending_output, dv_applied_output;
++
++/*
++ * Colour of the area without video, 8 bits each: 16 in YCC, as in the film.
++ * The register is left as found unless the film's YCC is on the output; the
++ * value found is put back when it goes.
++ */
++#ifndef VPP_POST_BLEND_BLEND_DUMMY_DATA
++#define VPP_POST_BLEND_BLEND_DUMMY_DATA 0x3968
++#endif
++#define DV_BLACK_YCC 0x108080
++static bool dv_pending_black_ycc;
++static bool dv_applied_black_ycc;
++static u32 dv_saved_black;
++
++static void dv_apply_black(bool ycc)
++{
++	if (ycc == dv_applied_black_ycc)
++		return;
++	if (ycc) {
++		dv_saved_black = VSYNC_RD_MPEG_REG(VPP_POST_BLEND_BLEND_DUMMY_DATA);
++		VSYNC_WR_MPEG_REG(VPP_POST_BLEND_BLEND_DUMMY_DATA, DV_BLACK_YCC);
++	} else {
++		VSYNC_WR_MPEG_REG(VPP_POST_BLEND_BLEND_DUMMY_DATA, dv_saved_black);
++	}
++	dv_applied_black_ycc = ycc;
++}
++
++/* Library registers behind the values patched into new_m_dovi_setting. */
++static bool dv_lib_patched;
++static struct dm_reg_ipcore1 dv_lib_reg1;
++static struct dm_reg_ipcore2 dv_lib_reg2;
++static struct dm_reg_ipcore3 dv_lib_reg3;
++static struct dm_lut_ipcore dv_lib_lut1;
++static struct dm_lut_ipcore dv_lib_lut2;	/* last valid graphics curves */
++static bool dv_lib_lut2_valid;
++static bool dv_lib_lut2_kept;	/* the library says to keep the last ones */
++static bool dv_lib_offset_logged;
++
++/* The cores took the pending output (end of apply_stb_core_settings). */
++void dv_src_output_applied(void)
++{
++	dv_applied_output = dv_pending_output;
++	WRITE_ONCE(xbmc_dv_source_applied, dv_applied_output == DV_OUT_FILM);
++	dv_apply_black(dv_pending_black_ycc);
++}
++
++/* Dolby Vision goes off: the library and core2 start over. */
++void dv_output_disabled(void)
++{
++	dv_lib_patched = false;
++	dv_lib_lut2_valid = false;
++	dv_lib_lut2_kept = false;
++	dv_lib_offset_logged = false;
++	dv_pending_output = DV_OUT_LIB;
++	dv_applied_output = DV_OUT_LIB;
++	dv_pending_black_ycc = false;
++	WRITE_ONCE(xbmc_dv_source_applied, false);
++	dv_apply_black(false);
++}
++
++/*
++ * The library may leave registers alone that it has not changed: give it its
++ * own values back before it runs.
++ */
++static void dv_lib_restore(struct m_dovi_setting_s *setting)
++{
++	if (!dv_lib_patched)
++		return;
++	setting->core1[0].dm_reg = dv_lib_reg1;
++	setting->dm_reg2 = dv_lib_reg2;
++	setting->dm_reg3 = dv_lib_reg3;
++	setting->core1[0].dm_lut = dv_lib_lut1;
++	if (dv_lib_lut2_valid)
++		setting->dm_lut2 = dv_lib_lut2;
++}
++
++/*
++ * After the library filled the setting. film is the source metadata header when
++ * the output may carry the film's format, else NULL; lib is the library's.
++ * Returns true when the caller has to send the film's header.
++ */
++static bool dv_lib_patch(struct m_dovi_setting_s *setting, const u8 *film,
++			 const u8 *lib, bool display_led, int flag)
++{
++	struct dm_reg_ipcore2 reg2 = setting->dm_reg2;
++	bool was_patched = dv_lib_patched;
++	s64 white = 0;
++
++	dv_lib_patched = display_led;
++	dv_pending_output = DV_OUT_LIB;
++	dv_pending_black_ycc = false;
++	dv_lib_reg1 = setting->core1[0].dm_reg;
++	dv_lib_reg2 = setting->dm_reg2;
++	dv_lib_reg3 = setting->dm_reg3;
++	dv_lib_lut1 = setting->core1[0].dm_lut;
++	/* From CONST_TC2 until the next CHANGE_TC2 the library's graphics curves
++	 * are not valid. Take its last valid ones: those on core2 may be patched.
++	 */
++	if (flag & DV_SRC_CP_CONST_TC2)
++		dv_lib_lut2_kept = true;
++	else if (flag & DV_SRC_CP_CHANGE_TC2)
++		dv_lib_lut2_kept = false;
++	if (!dv_lib_lut2_kept) {
++		dv_lib_lut2 = setting->dm_lut2;
++		dv_lib_lut2_valid = true;
++	} else if ((display_led || was_patched) && dv_lib_lut2_valid) {
++		setting->dm_lut2 = dv_lib_lut2;
++	}
++	if (!display_led || !dv_lib_lut2_valid)
++		return false;
++
++	if (film && lib && dv_src_header_ok(film) &&
++	    dv_src_core2_matrices(&reg2, &setting->dm_reg3, film, lib, &white)) {
++		setting->dm_reg2 = reg2;
++		setting->core1[0].dm_reg.frame_fmt1 = DV_SRC_FRAME_FMT1;
++		setting->core1[0].dm_reg.frame_fmt2 = DV_SRC_FRAME_FMT2;
++		setting->core1[0].dm_reg.frame_pixel_def = DV_SRC_PIXEL_DEF;
++		dv_src_core2_lut(&setting->dm_lut2, &dv_lib_lut2, white,
++				 get_unaligned_be32(film + DV_SRC_MD_OFFSET) >> 16,
++				 film[DV_SRC_MD_SPACE] == 2);
++		if (film[DV_SRC_MD_SPACE] == 0)
++			dv_pending_black_ycc = true;
++		dv_pending_output = DV_OUT_FILM;
++		return true;
++	}
++
++	/*
++	 * Above black the output is 2-4 codes low in luma and off in chroma;
++	 * measured for core3 mode 5. Core3 adds the chroma codes. Luma added
++	 * there would lift black too, so it goes into the curves ahead. The
++	 * chroma codes were measured from the library's neutral offsets: with
++	 * any other the library's way stays.
++	 */
++	if (READ_ONCE(xbmc_dv_offset_fix)) {
++		if (setting->dm_reg3.rgb2yuv_off1 != DV_SRC_CORE3_CHROMA_OFF ||
++		    setting->dm_reg3.rgb2yuv_off2 != DV_SRC_CORE3_CHROMA_OFF) {
++			if (!dv_lib_offset_logged)
++				pr_info("amdv: offset fix skipped, core3 chroma offsets %x %x\n",
++					setting->dm_reg3.rgb2yuv_off1,
++					setting->dm_reg3.rgb2yuv_off2);
++			dv_lib_offset_logged = true;
++			return false;
++		}
++		dv_pending_output = DV_OUT_CORRECTED;
++		dv_src_unity_lut(setting->core1[0].dm_lut.tm_lut_s);
++		dv_src_unity_lut(setting->core1[0].dm_lut.sm_lut_i);
++		dv_src_unity_lut(setting->core1[0].dm_lut.sm_lut_s);
++		dv_src_lift_lut(setting->core1[0].dm_lut.tm_lut_i);
++		dv_src_lift_lut(setting->dm_lut2.tm_lut_i);
++		setting->dm_reg3.rgb2yuv_off1 = DV_SRC_CORE3_CHROMA_OFF + 3;
++		setting->dm_reg3.rgb2yuv_off2 = DV_SRC_CORE3_CHROMA_OFF - 1;
++	}
++	return false;
++}
++
++#endif
