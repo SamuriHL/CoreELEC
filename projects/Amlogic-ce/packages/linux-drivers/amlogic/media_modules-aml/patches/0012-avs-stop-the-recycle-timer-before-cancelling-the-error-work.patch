@@ -1,0 +1,62 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sat, 12 Dec 2026 18:00:00 -0500
+Subject: [PATCH] avs: stop the recycle timer before cancelling the error work
+ on S6 and G12B
+
+The twin of 0010 (vvc1). avs_multi's single-mode remove (vdec debug 0x8;
+the multi-instance remove already stops its timer first) cancelled
+fatal_error_wd_work first and stopped the recycle timer later, after
+amvdec_stop() and the IRQ free. In between, the timer could run again
+and, with AVS_SOS_COUNT set, queue vavs_fatal_error_handler() once more:
+a local reset, or with debug AVS_DEBUG_OLD_ERROR_HANDLE a full stop,
+local init, provider re-register and core start after remove stopped
+the core.
+
+The timer is the only producer of the work: stop it first, then cancel
+the work. On S6 and G12B only (remove_timer_first -1, by get_cpu_type();
+0 the release's order, 1 any chip); elsewhere remove runs as today,
+because the later timer stop is skipped only when this one ran.
+
+vmpeg12.c has the same order but is not built (mpeg12/Makefile links
+vmpeg12_multi.o, whose remove stops check_timer before its works).
+---
+--- a/drivers/frame_provider/decoder/avs_multi/avs_multi.c
++++ b/drivers/frame_provider/decoder/avs_multi/avs_multi.c
+@@ -977,6 +977,12 @@ static void vavs_isr(void)
+ }
+ 
+ static int error_recovery_mode;   /*0: blocky  1: mosaic*/
++/*
++ * remove_timer_first: the single-mode remove (vdec debug 0x8) stops the
++ * recycle timer before fatal_error_wd_work is cancelled (the timer queues
++ * it). -1 (default) on S6 and G12B only, 0 the release's order, 1 any chip.
++ */
++static int remove_timer_first = -1;
+ 
+ static struct vframe_s *vavs_vf_peek(void *op_arg)
+ {
+@@ -2403,6 +2409,14 @@ static int amvdec_avs_remove(struct platform_device *pdev)
+ {
+ 	struct vdec_avs_hw_s *hw = ghw;
+ 
++	/* the timer queues fatal_error_wd_work: stop it before the work is cancelled */
++	if ((remove_timer_first < 0 ?
++	     (is_meson_g12b_cpu() || is_meson_s6_cpu()) :
++	     remove_timer_first != 0) && (hw->stat & STAT_TIMER_ARM)) {
++		del_timer_sync(&hw->recycle_timer);
++		hw->stat &= ~STAT_TIMER_ARM;
++	}
++
+ 	cancel_work_sync(&hw->fatal_error_wd_work);
+ 	atomic_set(&hw->error_handler_run, 0);
+ #ifdef ENABLE_USER_DATA
+@@ -5137,6 +5151,9 @@ MODULE_PARM_DESC(debug_mask, "\n debug_mask\n");
+ module_param(error_recovery_mode, uint, 0664);
+ MODULE_PARM_DESC(error_recovery_mode, "\n error_recovery_mode\n");
+ 
++module_param(remove_timer_first, int, 0664);
++MODULE_PARM_DESC(remove_timer_first, "\n single-mode remove stops the timer before fatal_error_wd_work: -1 S6/G12B, 0 no, 1 any chip\n");
++
+ /******************************************
+  *module_param(error_watchdog_threshold, uint, 0664);
+  *MODULE_PARM_DESC(error_watchdog_threshold, "\n error_watchdog_threshold\n");

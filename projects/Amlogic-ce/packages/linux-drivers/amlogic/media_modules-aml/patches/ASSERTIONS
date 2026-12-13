@@ -72,6 +72,9 @@ drivers/frame_provider/decoder/vc1/vvc1.c:if (hw->buf_use[vf->index] > 0):1
 # upstream 7a657e48 (matthane): the vld units drain at the stop, before the dmc port-off; 0009 keeps the reopen reset
 drivers/frame_provider/decoder/utils/vdec.c:			amvdec_disable();:1
 drivers/frame_provider/decoder/utils/amvdec.c:while (READ_VREG(MCW_DBLK_WRRSP_CNT) & (0xfff << 16)) {:1
+# 0009: G12B resets the vdec DMC pipeline before the port reopens (pristine 0)
+drivers/frame_provider/decoder/utils/vdec.c:G12B: reset the vdec DMC pipeline (RESET7 bit 15) while the DMC:1
+drivers/frame_provider/decoder/utils/vdec.c:READ_RESET_REG(RESET7_REGISTER_LEVEL) & (~(1 << 15)));:1
 # 0008 (review 12-12 #11): the skip loop stops short of free buffers; a reset drops pending skips
 drivers/frame_provider/decoder/vc1/vvc1.c:/* cancelled: the reset drops the skips not taken */:1
 drivers/frame_provider/decoder/vc1/vvc1.c:hw->skip_pending = 0;:1
@@ -87,3 +90,8 @@ drivers/frame_provider/decoder/vc1/vvc1.c:		if (vc1_validated_on):1
 drivers/frame_provider/decoder/vc1/vvc1.c:if (dts_stamps && hw->held_open && hw->pics[hw->decoding_index].pts_valid) {:1
 drivers/frame_provider/decoder/vc1/vvc1.c:} else if (dts_stamps && hw->held_skip) {:1
 drivers/frame_provider/decoder/vc1/vvc1.c:get_cpu_major_id() == AM_MESON_CPU_MAJOR_ID_G12B:0
+# 0012: avs single-mode remove stops the recycle timer first on S6/G12B (remove_timer_first -1)
+drivers/frame_provider/decoder/avs_multi/avs_multi.c:/* the timer queues fatal_error_wd_work: stop it before the work is cancelled */:1
+drivers/frame_provider/decoder/avs_multi/avs_multi.c:static int remove_timer_first = -1;:1
+drivers/frame_provider/decoder/avs_multi/avs_multi.c:module_param(remove_timer_first, int, 0664);:1
+drivers/frame_provider/decoder/avs_multi/avs_multi.c:		del_timer_sync(&hw->recycle_timer);:3
