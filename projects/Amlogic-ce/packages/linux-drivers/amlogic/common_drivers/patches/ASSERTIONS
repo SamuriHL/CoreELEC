@@ -342,7 +342,8 @@ drivers/drm/meson_hdmi.c:int meson_hdmitx_hpd_pm_resume_begin(bool *restore):1
 drivers/drm/meson_drv.c:hpd_pm = meson_hdmitx_hpd_pm_begin();:1
 drivers/drm/meson_drv.c:hpd = meson_hdmitx_hpd_pm_resume_begin(&restore);:1
 drivers/drm/meson_drv.c:kthread_flush_worker(&priv->commit_thread[i].worker);:1
-drivers/drm/meson_drv.c:am_meson_drm_resume_locked(drm, priv->state, false);:1
+# 2 since 0049: the 0040 resume's no-owner path and b38106a6's resume
+drivers/drm/meson_drv.c:am_meson_drm_resume_locked(drm, priv->state, false);:2
 drivers/drm/meson_drv.c:meson_hdmitx_hpd_pm_end(false);:2
 drivers/drm/meson_hdmi.h:int meson_hdmitx_hpd_pm_resume_begin(bool *restore);:1
 # 0045: OSD HLG passthrough - SDR_HLG on an OSD module becomes bypass with the BT.2020
@@ -374,3 +375,11 @@ arch/arm64/boot/dts/amlogic/coreelec_g12b_common.dtsi:CLKID_HIFI_PLL:0
 sound/soc/amlogic/auge/spdif.c:static bool spdif_keeps_shared_pll(void):1
 sound/soc/amlogic/auge/spdif.c:return cpu != MESON_CPU_MAJOR_ID_G12B && cpu != MESON_CPU_MAJOR_ID_S6;:1
 sound/soc/amlogic/auge/spdif.c:clk_is_match(p_spdif->sysclk, p_spdif->clk_src_cd)):1
+# 0049: b38106a6's system-sleep HPD interlock wherever 0040 declines (RC1 A2)
+drivers/drm/meson_drv.h:struct mutex hpd_pm_lock;:1
+drivers/drm/meson_drv.c:mutex_init(&priv->hpd_pm_lock);:1
+drivers/drm/meson_drv.c:priv->hpd_pm_b38 = !hpd_pm;:1
+drivers/drm/meson_drv.c:static void am_meson_drm_pm_resume_b38(struct drm_device *drm,:1
+drivers/drm/meson_drv.c:am_meson_drm_pm_resume_b38(drm, priv);:1
+drivers/drm/meson_hdmi.c:mutex_lock(&priv->hpd_pm_lock);:2
+drivers/drm/meson_hdmi.c:asleep = hpd_pm_suspended || priv->pm_suspended;:2

@@ -1,0 +1,226 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sun, 13 Dec 2026 12:00:00 -0500
+Subject: [PATCH] drm: b38106a6's system-sleep HPD interlock on the SoCs 0040
+ leaves out
+
+The published release carries upstream b38106a6 ("drm: apply hpd changes
+seen during system suspend on resume"): the CEC-wake black-screen fix.
+0000-01 reverts it on every chip and 0040 rebuilds it on S6 and G12B
+only (hpd_pm_restore -1), so every other SoC lost a published fix.
+
+User ruling 2026-12-13 (RC1 audit A2): S6 and G12B keep 0040 as it is;
+every other SoC keeps b38106a6's own behaviour. Each suspend now takes
+exactly one of the two: when meson_hdmitx_hpd_pm_begin() declines (not
+S6/G12B under -1, or hpd_pm_restore 0) the suspend takes b38106a6's
+interlock (priv->hpd_pm_lock, pm_suspended), latched in hpd_pm_b38 for
+the resume, which then runs b38106a6's resume: VPU init, restore the
+parked state if the sink is back (hpd_connected), else park one for the
+next rise. The callback records hpd_connected and, while either sleep
+flag is set, neither restores nor parks.
+
+On S6/G12B nothing changes: the suspend and resume are 0040's; the
+callback takes hpd_pm_lock, which nothing else takes there, uncontended.
+Lock order hpd_cb_mutex, hpd_pm_lock, then the modeset locks; the b38
+suspend and resume take hpd_pm_lock, then the modeset locks, never
+hpd_cb_mutex.
+---
+diff --git a/drivers/drm/meson_drv.c b/drivers/drm/meson_drv.c
+index a68eaf8..fb412b4 100644
+--- a/drivers/drm/meson_drv.c
++++ b/drivers/drm/meson_drv.c
+@@ -308,6 +308,8 @@ static int am_meson_drm_bind(struct device *dev)
+ 	dev_set_drvdata(dev, priv);
+ 	init_waitqueue_head(&priv->wq_shut_ctrl);
+ 	priv->shutdown_on = false;
++	mutex_init(&priv->hpd_pm_lock);
++	priv->hpd_connected = true;
+ 
+ #ifdef CONFIG_AMLOGIC_DRM_USE_ION
+ 	ret = am_meson_gem_create(priv);
+@@ -712,6 +714,10 @@ static int am_meson_drm_pm_suspend(struct device *dev)
+ 	}
+ 	/* S6/G12B: no hotplug callback between the save and the latch */
+ 	hpd_pm = meson_hdmitx_hpd_pm_begin();
++	/* every other SoC: upstream b38106a6's interlock, never both */
++	if (!hpd_pm)
++		mutex_lock(&priv->hpd_pm_lock);
++	priv->hpd_pm_b38 = !hpd_pm;
+ 	drm_kms_helper_poll_disable(drm);
+ 	am_meson_drm_fb_suspend(drm);
+ 	priv->state = drm_atomic_helper_suspend(drm);
+@@ -720,11 +726,17 @@ static int am_meson_drm_pm_suspend(struct device *dev)
+ 		drm_kms_helper_poll_enable(drm);
+ 		if (hpd_pm)
+ 			meson_hdmitx_hpd_pm_end(false);
++		else
++			mutex_unlock(&priv->hpd_pm_lock);
+ 		DRM_INFO("%s: drm_atomic_helper_suspend fail\n", __func__);
+ 		return PTR_ERR(priv->state);
+ 	}
+-	if (hpd_pm)
++	if (hpd_pm) {
+ 		meson_hdmitx_hpd_pm_end(true);
++	} else {
++		priv->pm_suspended = true;
++		mutex_unlock(&priv->hpd_pm_lock);
++	}
+ 
+ 	DRM_INFO("%s: done\n", __func__);
+ 	return 0;
+@@ -760,6 +772,41 @@ static void am_meson_drm_resume_locked(struct drm_device *drm,
+ 		DRM_ERROR("%s: resume commit failed: %d\n", __func__, err);
+ }
+ 
++/*
++ * Upstream b38106a6's resume, on the SoCs whose suspend took its interlock
++ * (not S6/G12B, see hpd_pm_restore): a state parked by an HPD low is
++ * restored by the next HPD high, not committed into a VPU that is off.
++ */
++static void am_meson_drm_pm_resume_b38(struct drm_device *drm,
++				       struct meson_drm *priv)
++{
++	mutex_lock(&priv->hpd_pm_lock);
++	if (!priv->pm_suspended) {
++		mutex_unlock(&priv->hpd_pm_lock);
++		return;
++	}
++
++	vpu_pipeline_register_init(priv->pipeline);
++
++	if (priv->hpd_connected) {
++		if (drm->mode_config.suspend_state) {
++			drm_atomic_state_put(priv->state);
++			priv->state = drm->mode_config.suspend_state;
++			drm->mode_config.suspend_state = NULL;
++		}
++		am_meson_drm_resume_locked(drm, priv->state, false);
++		drm_kms_helper_poll_enable(drm);
++	} else if (drm->mode_config.suspend_state) {
++		drm_atomic_state_put(priv->state);
++	} else {
++		drm->mode_config.suspend_state = priv->state;
++	}
++	am_meson_drm_fb_resume(drm);
++	priv->state = NULL;
++	priv->pm_suspended = false;
++	mutex_unlock(&priv->hpd_pm_lock);
++}
++
+ static int am_meson_drm_pm_resume(struct device *dev)
+ {
+ 	struct drm_device *drm;
+@@ -778,6 +825,12 @@ static int am_meson_drm_pm_resume(struct device *dev)
+ 		return 0;
+ 	}
+ 
++	if (priv->hpd_pm_b38) {
++		am_meson_drm_pm_resume_b38(drm, priv);
++		DRM_INFO("%s: done\n", __func__);
++		return 0;
++	}
++
+ 	/*
+          *for save power consumption, suspend will turn off vpu power, we need to
+ 	 *do block register init again.
+diff --git a/drivers/drm/meson_drv.h b/drivers/drm/meson_drv.h
+index 3f94bc4..470379a 100644
+--- a/drivers/drm/meson_drv.h
++++ b/drivers/drm/meson_drv.h
+@@ -136,6 +136,11 @@ struct meson_drm {
+ 	u8 remove_get_vblank_timestamp;
+ 
+ 	u32 pxp_mode;
++	/* upstream b38106a6's system-sleep HPD interlock (meson_hdmi.c, 0049) */
++	struct mutex hpd_pm_lock;
++	bool pm_suspended;
++	bool hpd_connected;
++	bool hpd_pm_b38;
+ };
+ 
+ /*component bind functions*/
+diff --git a/drivers/drm/meson_hdmi.c b/drivers/drm/meson_hdmi.c
+index 94d9a99..901f880 100644
+--- a/drivers/drm/meson_hdmi.c
++++ b/drivers/drm/meson_hdmi.c
+@@ -99,13 +99,16 @@ static DEFINE_MUTEX(hpd_cb_mutex);
+  * hdmitx21 resume fires the callback before DRM resumes: the callback
+  * commits the parked lit state into the unpowered VPU, then the resume
+  * commits the dark state the suspend saved, and the screen stays black.
+- * -1 (default) on S6 and G12B, 0 the release's, 1 any chip; latched at
+- * the suspend (hpd_pm_suspended, under hpd_cb_mutex).
++ * -1 (default) on S6 and G12B, 0 no, 1 any chip; latched at the suspend
++ * (hpd_pm_suspended, under hpd_cb_mutex). Where it is off, the suspend
++ * takes upstream b38106a6's own interlock instead (priv->hpd_pm_lock,
++ * pm_suspended, hpd_connected; meson_drv.c), as the published release
++ * did: each suspend takes exactly one of the two.
+  */
+ static int hpd_pm_restore = -1;
+ module_param(hpd_pm_restore, int, 0644);
+ MODULE_PARM_DESC(hpd_pm_restore,
+-		 "system sleep owns the HPD restore: -1 S6/G12B, 0 no, 1 any chip");
++		 "system sleep owns the HPD restore: -1 S6/G12B, 0 no (b38106a6's), 1 any chip");
+ static bool hpd_pm_suspended;
+ 
+ /*TODO:will remove later.*/
+@@ -2808,6 +2811,8 @@ static void meson_hdmitx_hpd_cb(void *data)
+ #ifdef CONFIG_CEC_NOTIFIER
+ 	struct edid *pedid;
+ 	struct drm_atomic_state *held;
++	struct meson_drm *priv;
++	bool asleep;
+ #endif
+ 	struct drm_device *drm = connector->dev;
+ 	u8 *edid_raw_buf = NULL;
+@@ -2835,12 +2840,22 @@ static void meson_hdmitx_hpd_cb(void *data)
+ 	restore = READ_ONCE(hpd_restore);
+ 
+ #ifdef CONFIG_CEC_NOTIFIER
++	priv = drm->dev_private;
+ 	if (hpd) {
+ 		DRM_DEBUG("%s[%d]\n", __func__, __LINE__);
+ 		pedid = (struct edid *)hdmitx_get_raw_edid(tx_comm);
+ 		cec_notifier_set_phys_addr_from_edid(am_hdmi->cec_notifier,
+ 						     pedid);
+-		if (hpd_pm_suspended) {
++		/*
++		 * upstream b38106a6's interlock, for the SoCs hpd_pm_restore
++		 * leaves out. On S6/G12B only this callback takes the lock (their
++		 * suspend holds hpd_cb_mutex instead). A suspend sets one of the
++		 * two sleep flags, never both.
++		 */
++		mutex_lock(&priv->hpd_pm_lock);
++		priv->hpd_connected = true;
++		asleep = hpd_pm_suspended || priv->pm_suspended;
++		if (asleep) {
+ 			DRM_INFO("hpd cb: rise during system sleep, resume restores\n");
+ 		} else if (drm->mode_config.suspend_state) {
+ 			if (restore) {
+@@ -2860,10 +2875,14 @@ static void meson_hdmitx_hpd_cb(void *data)
+ 				DRM_INFO("hpd_restore=N: saved state dropped, link left dark\n");
+ 			}
+ 		}
++		mutex_unlock(&priv->hpd_pm_lock);
+ 	} else {
+ 		DRM_DEBUG("%s[%d]\n", __func__, __LINE__);
+ 		cec_notifier_set_phys_addr(am_hdmi->cec_notifier,
+ 					   CEC_PHYS_ADDR_INVALID);
++		mutex_lock(&priv->hpd_pm_lock);
++		priv->hpd_connected = false;
++		asleep = hpd_pm_suspended || priv->pm_suspended;
+ 		/*
+ 		 * A repeated plug-out (fake_plug, the probe's fire and PM resume
+ 		 * have no repeat check; the IRQ paths ignore one) keeps the
+@@ -2896,11 +2915,12 @@ static void meson_hdmitx_hpd_cb(void *data)
+ 					 sink ? "attached" : "detached", src, lit ? "lit" : "live");
+ 			}
+ 			/* in system sleep the suspend has disabled already */
+-			if (hpd_pm_suspended)
++			if (asleep)
+ 				DRM_INFO("hpd cb: plug-out during system sleep, resume parks\n");
+ 			else
+ 				drm_mode_config_helper_suspend(drm);
+ 		}
++		mutex_unlock(&priv->hpd_pm_lock);
+ 	}
+ #endif
+ 
