@@ -357,3 +357,10 @@ drivers/media/enhancement/amvecm/amcsc.c:uint osd_hlg_pass_sampled = READ_ONCE(o
 drivers/media/enhancement/amvecm/amcsc.c:if (osd_hlg_pass_sampled != cur_osd_hlg_passthrough) {:1
 drivers/media/enhancement/amvecm/amcsc.c:cur_osd_hlg_passthrough = osd_hlg_pass_sampled;:1
 drivers/media/enhancement/amvecm/amcsc.c:} else if (osd_hlg_now != forced_osd_hlg) {:1
+# 0046: the EL pairs by vh265's access unit key (dvel_keyed -1 = S6/G12B; else 0013's counting)
+include/linux/amlogic/media/vfm/vframe.h:u64 dv_au_key;:1
+drivers/media/enhancement/amdolby_vision/amdv.c:static struct vframe_s *dvel_keyed_get(struct vframe_s *bl):1
+drivers/media/enhancement/amdolby_vision/amdv.c:return on < 0 ? is_meson_g12b_cpu() || is_meson_s6_cpu() : on != 0;:1
+drivers/media/enhancement/amdolby_vision/amdv.c:el_vf = dvel_keyed_get(vf);:1
+drivers/media/enhancement/amdolby_vision/amdv.c:struct vframe_s *own = dvel_keyed_get(vf);:1
+drivers/media/enhancement/amdolby_vision/amdv.c:dvel_keyed_get(:3

@@ -99,3 +99,10 @@ drivers/frame_provider/decoder/avs_multi/avs_multi.c:		del_timer_sync(&hw->recyc
 drivers/frame_provider/decoder/vc1/vvc1.c:#define VC1_DEBUG_SLOTS                    0x02:1
 drivers/frame_provider/decoder/vc1/vvc1.c:"vvc1 slots: rebind with target %d (slot %d) unreported, status %d, buf_use %d\n",:1
 drivers/frame_provider/decoder/vc1/vvc1.c:"vvc1 slots: ucode slot %d, bound slot %d (index %d, buf_use %d)\n",:1
+# 0014: both layers of a dual-layer access unit carry one key, vf->dv_au_key (S6/G12B; needs common_drivers 0046)
+drivers/frame_provider/decoder/h265/vh265.c:static void dv_au_key_stamp(struct hevc_state_s *hevc, struct vdec_s *vdec):1
+drivers/frame_provider/decoder/h265/vh265.c:dv_au_key_stamp(hevc, vdec);:2
+drivers/frame_provider/decoder/h265/vh265.c:pic->dv_au_key = hevc_ba->cur_pic->dv_au_key;:1
+drivers/frame_provider/decoder/h265/vh265.c:hevc->dv_key_new_cvs = true;:1
+drivers/frame_provider/decoder/h265/vh265.c:vf->dv_au_key = pic->dv_au_key;:1
+drivers/frame_provider/decoder/h265/vh265.c:hevc->dv_key_on = is_meson_g12b_cpu() || is_meson_s6_cpu();:1

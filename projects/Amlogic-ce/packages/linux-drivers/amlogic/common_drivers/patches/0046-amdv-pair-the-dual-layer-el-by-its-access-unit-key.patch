@@ -1,0 +1,156 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sat, 12 Dec 2026 18:00:00 -0500
+Subject: [PATCH] amdv: pair the dual-layer EL by its access unit key
+
+0013 realigns the EL queue from the decoders' put totals: owed = BL
+puts - EL puts - base + held misses, acting only when owed > 0. An
+overcount retires a correct EL and the next sample absorbs it, so the
+pairing runs one picture ahead until the next dveldec registration; an
+EL left behind (its BL recycled without output) is never retired.
+
+With media_modules 0014, vh265 gives both layers of an access unit the
+same vf->dv_au_key (added here, last in struct vframe_s so no offset
+moves), ordered as both decoders output. At the v2_stb pairing the EL
+head is judged against the BL in hand: a lower key (or none) is stale
+and retired, the same key pairs, a higher key belongs to a later BL
+and stays queued while this BL goes BL-only (0012's composite). Any
+slip, either way, ends at the next equal key. The bypass arm retires
+the BL's own EL by the same rule.
+
+dvel_keyed: -1 (default) S6 and G12B, 0 off (0013's counting), 1 on.
+dvel_key_early_count counts BLs whose EL was missing while a later EL
+waited; dvel_retire_count and dvel_miss_count keep their meaning.
+Other SoCs, a BL without a key, and the v1 parse: unchanged.
+---
+diff --git a/drivers/media/enhancement/amdolby_vision/amdv.c b/drivers/media/enhancement/amdolby_vision/amdv.c
+index 3def998..0650437 100644
+--- a/drivers/media/enhancement/amdolby_vision/amdv.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv.c
+@@ -2493,6 +2493,75 @@ static void dvel_retire_owed(const char *bl_provider, struct vframe_s *bl)
+ 	}
+ }
+ 
++/* Pairing by identity (S6/G12B). vh265 gives both layers of an access unit
++ * the same vf->dv_au_key, ordered as the decoders output them, so the head of
++ * the EL queue is judged against the BL in hand instead of counted:
++ *   - a lower key is the EL of a BL that never reached the parse (dropped by
++ *     the decoder or returned undisplayed by the player): retired, as is an
++ *     EL without a key (vh265 found no BL picture to take one from);
++ *   - the same key is this BL's EL: paired;
++ *   - a higher key is the EL of a later BL, and this BL has none (its EL was
++ *     dropped, or is late at a still): left queued, this BL goes BL-only.
++ * Either way the next equal key puts the pair back in step, in both
++ * directions, with no put-count arithmetic. A BL without a key is paired by
++ * 0013's counting, as before. Only the v2_stb parse takes this: the v1 parse
++ * (a non-multi ko) keeps the vendor's positional get.
++ * dvel_keyed: -1 (default) on S6 and G12B, 0 off (0013's counting), 1 on.
++ */
++static int dvel_keyed = -1;
++module_param(dvel_keyed, int, 0664);
++MODULE_PARM_DESC(dvel_keyed, "pair BL and EL by vh265's access unit key: -1 S6/G12B, 0 off, 1 on");
++static unsigned int dvel_key_early_count;
++module_param(dvel_key_early_count, uint, 0444);
++MODULE_PARM_DESC(dvel_key_early_count, "BL frames whose EL was missing while a later EL waited");
++
++static bool dvel_keyed_on(const struct vframe_s *bl)
++{
++	int on = READ_ONCE(dvel_keyed);
++
++	if (!bl || !bl->dv_au_key)
++		return false;
++	return on < 0 ? is_meson_g12b_cpu() || is_meson_s6_cpu() : on != 0;
++}
++
++#define DVEL_KEY_ARGS(k) (u32)((k) >> 32), (int)((u32)(k) ^ 0x80000000u)
++
++/* The EL of bl, or NULL; stale ELs ahead of it are retired */
++static struct vframe_s *dvel_keyed_get(struct vframe_s *bl)
++{
++	struct vframe_s *el;
++	int n = 0;
++
++	while ((el = dvel_vf_peek())) {
++		if (el->dv_au_key == bl->dv_au_key)
++			break;
++		if (el->dv_au_key > bl->dv_au_key) {
++			dvel_key_early_count++;
++			pr_info_ratelimited("dvel: bl key %u:%d has no el, el %u:%d is for a later bl\n",
++				DVEL_KEY_ARGS(bl->dv_au_key),
++				DVEL_KEY_ARGS(el->dv_au_key));
++			el = NULL;
++			break;
++		}
++		if (n >= DVEL_RETIRE_MAX) {
++			el = NULL;
++			break;
++		}
++		el = dvel_vf_get();
++		if (!el)
++			break;
++		dvel_vf_put(el);
++		el = NULL;
++		n++;
++	}
++	if (n) {
++		dvel_retire_count += n;
++		pr_info_ratelimited("dvel: bl key %u:%d - retired %d stale el\n",
++			DVEL_KEY_ARGS(bl->dv_au_key), n);
++	}
++	return el ? dvel_vf_get() : NULL;
++}
++
+ static struct vframe_s *dv_vf[16][2];
+ static void *metadata_parser;
+ static bool metadata_parser_reset_flag;
+@@ -10356,9 +10425,13 @@ int amdv_parse_metadata_v2_stb(struct vframe_s *vf,
+ 		dvel_provider = vf_get_provider_name(DVEL_RECV_NAME);
+ 		if (req.dv_enhance_exist && toggle_mode == 1 &&
+ 		    dvel_provider && !strcmp(dvel_provider, "dveldec")) {
+-			if (!strcmp(dv_provider[vd_path], "dvbldec"))
+-				dvel_retire_owed(dv_provider[vd_path], vf);
+-			el_vf = dvel_vf_get();
++			if (dvel_keyed_on(vf)) {
++				el_vf = dvel_keyed_get(vf);
++			} else {
++				if (!strcmp(dv_provider[vd_path], "dvbldec"))
++					dvel_retire_owed(dv_provider[vd_path], vf);
++				el_vf = dvel_vf_get();
++			}
+ 			if (el_vf &&  (el_vf->pts_us64 == vf->pts_us64 ||
+ 			    !(dolby_vision_flags & FLAG_CHECK_ES_PTS))) {
+ 				if (debug_dolby & 2)
+@@ -10449,8 +10522,17 @@ int amdv_parse_metadata_v2_stb(struct vframe_s *vf,
+ 				 * as the vendor comment above requires; only ELs of
+ 				 * BLs already toggled are retired
+ 				 */
+-				if (!strcmp(dv_provider[vd_path], "dvbldec"))
++				if (dvel_keyed_on(vf)) {
++					/* this BL's own EL goes too: nothing pairs it */
++					struct vframe_s *own = dvel_keyed_get(vf);
++
++					if (own) {
++						dvel_vf_put(own);
++						dvel_retire_count++;
++					}
++				} else if (!strcmp(dv_provider[vd_path], "dvbldec")) {
+ 					dvel_retire_owed(dv_provider[vd_path], vf);
++				}
+ 				dvel_note_miss(vf, true, false);
+ 			} else {
+ 				dvel_note_noel(vf);
+diff --git a/include/linux/amlogic/media/vfm/vframe.h b/include/linux/amlogic/media/vfm/vframe.h
+index dddfcd5..ed67d10 100644
+--- a/include/linux/amlogic/media/vfm/vframe.h
++++ b/include/linux/amlogic/media/vfm/vframe.h
+@@ -855,6 +855,11 @@ struct vframe_s {
+ 	enum dec_set_screen_mode_t dec_set_screen_mode;
+ 	enum dec_fence_status_t dec_fence_status;
+ 	struct vf_lcevc_t scaler_coeff;
++	/* dual-layer Dolby Vision: the access unit's key, the same on the base
++	 * and the enhancement layer frame of one picture, ordered as both are
++	 * output (vh265 on S6/G12B); 0 = none. Last, so no offset moves.
++	 */
++	u64 dv_au_key;
+ } /*vframe_t */;
+ 
+ #define VC_FLAG_AI_SR		0x1

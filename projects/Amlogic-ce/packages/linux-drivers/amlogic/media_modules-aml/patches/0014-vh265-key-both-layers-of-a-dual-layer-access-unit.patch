@@ -1,0 +1,157 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Sat, 12 Dec 2026 18:00:00 -0500
+Subject: [PATCH] vh265: key both layers of a dual-layer access unit
+
+amdv pairs a base-layer frame with the head of the enhancement-layer
+queue, and the EL frame has no identity of its own (pts_us64 is 0), so
+common_drivers 0013 keeps the two queues in step by counting the
+decoders' puts. The count cannot tell an EL dropped here from a BL
+dropped before the parse, and corrects in one direction only.
+
+Give both layers the same key in the new vf->dv_au_key: the base
+layer's coded-video-sequence epoch (a module-wide counter, bumped at an
+IDR, a BLA and the first picture after a start, reset or EOS) above its
+POC, the order output_pic() hands both layers out in. The EL picture
+copies the key of the BL picture the master is on when it starts, the
+one the vendor marks dv_enhance_exist at that moment. A decode-order
+index was rejected: with reordering it does not follow output order.
+
+S6 and G12B only (not get_cpu_major_id(), which reports G12B rev B as
+TL1); elsewhere the key stays 0 and amdv pairs as before. Needs
+common_drivers 0046 (the vframe field and the keyed pairing).
+---
+diff --git a/drivers/frame_provider/decoder/h265/vh265.c b/drivers/frame_provider/decoder/h265/vh265.c
+index f2edb69..66cfb06 100644
+--- a/drivers/frame_provider/decoder/h265/vh265.c
++++ b/drivers/frame_provider/decoder/h265/vh265.c
+@@ -1454,6 +1454,8 @@ struct PIC_s {
+ 	dos_addr_t header_adr;
+ #ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
+ 	unsigned char dv_enhance_exist;
++	/* the access unit's key, see dv_au_key_stamp() */
++	u64 dv_au_key;
+ #endif
+ 	char *aux_data_buf;
+ 	int aux_data_size;
+@@ -1964,6 +1966,14 @@ struct hevc_state_s {
+ 	u32 pre_parser_video_rp;
+ 	u32 pre_parser_video_wp;
+ 	bool dv_duallayer;
++#ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
++	/* dv_au_key_stamp(): on for this instance, the base layer's current
++	 * coded video sequence, and a new one starts at the next picture
++	 */
++	bool dv_key_on;
++	u32 dv_key_epoch;
++	bool dv_key_new_cvs;
++#endif
+ 	u32 poc_error_count;
+ 	u32 timeout_flag;
+ 	ulong timeout;
+@@ -7714,6 +7724,57 @@ static int check_ref_pic_drop_flag(struct hevc_state_s *hevc)
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
++/* Dual-layer Dolby Vision: amdv pairs each base-layer frame with the head of
++ * the enhancement-layer queue, and the EL frame carries no identity of its
++ * own (pts_us64 is 0). Give both layers of an access unit the same key, in
++ * vf->dv_au_key, so amdv can pair by identity instead of by position.
++ *
++ * The key orders frames the way both instances output them: the base layer's
++ * coded video sequence (an epoch that only grows, across sessions too) above
++ * its POC. Within a sequence output_pic() hands pictures out in POC order,
++ * and a new sequence (IDR, BLA, the first picture after a start, a reset or
++ * an EOS) is flushed out behind the old one. A decode-order index would not
++ * do: with reordering, output order is not decode order.
++ *
++ * The EL takes its key from the BL picture the master is on when the EL
++ * picture starts - the picture the vendor marks dv_enhance_exist at the same
++ * moment, and the one patch 0006 releases when the EL ends the access unit.
++ * S6 and G12B only; elsewhere the key stays 0 and amdv pairs as before.
++ */
++static atomic_t dv_au_epoch = ATOMIC_INIT(0);
++
++static void dv_au_key_stamp(struct hevc_state_s *hevc, struct vdec_s *vdec)
++{
++	struct PIC_s *pic = hevc->cur_pic;
++	struct hevc_state_s *hevc_ba;
++
++	pic->dv_au_key = 0;
++	if (!hevc->dv_key_on)
++		return;
++	if (vdec->slave) {
++		if (!hevc->dv_key_epoch || hevc->dv_key_new_cvs ||
++			hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_IDR ||
++			hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_IDR_N_LP ||
++			hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_BLA ||
++			hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_BLANT ||
++			hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_BLA_N_LP) {
++			hevc->dv_key_epoch = (u32)atomic_inc_return(&dv_au_epoch);
++			hevc->dv_key_new_cvs = false;
++		}
++		/* the sign bit flipped: signed POC order as unsigned order */
++		pic->dv_au_key = ((u64)hevc->dv_key_epoch << 32) |
++			((u32)hevc->curr_POC ^ 0x80000000u);
++	} else if (vdec->master) {
++		hevc_ba = (struct hevc_state_s *)vdec->master->private;
++		if (hevc_ba->cur_pic)
++			pic->dv_au_key = hevc_ba->cur_pic->dv_au_key;
++	}
++	hevc_print(hevc, H265_DEBUG_DV, "%s poc %d dv_au_key %llx\n",
++		vdec->slave ? "bl" : "el", hevc->curr_POC, pic->dv_au_key);
++}
++#endif
++
+ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 		union param_u *rpm_param,
+ 		int decode_pic_begin)
+@@ -7931,6 +7992,9 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 
+ 		/* skip RASL pictures after CRA/BLA pictures */
+ 		if (hevc->m_pocRandomAccess == MAX_INT) {/* first picture */
++#ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
++			hevc->dv_key_new_cvs = true;
++#endif
+ 			if (hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_CRA ||
+ 				hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_BLA
+ 				|| hevc->m_nalUnitType ==
+@@ -8042,6 +8106,7 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ #endif
+ #ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
+ 			hevc->cur_pic->dv_enhance_exist = 0;
++			dv_au_key_stamp(hevc, vdec);
+ 			if (vdec->slave)
+ 				hevc_print(hevc, H265_DEBUG_DV,
+ 				"Clear bl (poc %d) dv_enhance_exist flag\n",
+@@ -8099,6 +8164,7 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 
+ #ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
+ 			hevc->cur_pic->dv_enhance_exist = 0;
++			dv_au_key_stamp(hevc, vdec);
+ 			if (vdec->master == NULL &&
+ 				vdec->slave == NULL)
+ 				set_aux_data(hevc, hevc->cur_pic, 0, 0);
+@@ -10613,6 +10679,11 @@ static int post_video_frame(struct vdec_s *vdec, struct PIC_s *pic)
+ 		}
+ 		vf->dec_set_screen_mode = vdec->screen_mode;
+ 		vf->src_fmt.play_id = vdec->inst_cnt;
++#ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
++		vf->dv_au_key = pic->dv_au_key;
++#else
++		vf->dv_au_key = 0;
++#endif
+ 		vf->width = vf->width /
+ 			get_double_write_ratio(pic->double_write_mode & 0xf);
+ 		vf->height = vf->height /
+@@ -16220,6 +16291,10 @@ static int ammvdec_h265_probe(struct platform_device *pdev)
+ 	}
+ 	memset(hevc, 0, sizeof(struct hevc_state_s));
+ 	spin_lock_init(&hevc->tlock);
++#ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
++	/* not get_cpu_major_id(): it reports G12B rev B as TL1 */
++	hevc->dv_key_on = is_meson_g12b_cpu() || is_meson_s6_cpu();
++#endif
+ 
+ 	/* the ctx from v4l2 driver. */
+ 	hevc->v4l2_ctx = pdata->private;
