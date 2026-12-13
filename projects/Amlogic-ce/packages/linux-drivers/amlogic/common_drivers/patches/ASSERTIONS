@@ -21,10 +21,35 @@
 # false failures and trains you to "fix" the number instead of reading it.
 # Assert on a line the patch actually introduces.
 
+# --- 0000-01..10: reverts and reapplies of upstream commits ------------------
+# (0000-01, 0000-07 and 0000-09 move needles kept with 0023, 0018 and 0014)
+# 0000-02: OSD SDR->HDR through sbtm on non-TV chips again
+drivers/media/enhancement/amvecm/amcsc_pip.c:sbtm_convert_process(SBTM_OSD_PROC,  vinfo, &m, 11);:2
+# 0000-03: the DRM hdr_policy / force_output crtc properties are gone
+drivers/drm/meson_crtc.c:hdr_policy_property:0
+drivers/drm/meson_crtc.c:meson_crtc_init_force_output_property:0
+# 0000-04: 8-bit HDR output limited again
+drivers/media/enhancement/amvecm/amcsc.c:bool limit_8bit_hdr10 = true;:1
+# 0000-05: hdmitx21 clears the HDR packet for sdr_mode 0 / hdr_mode 1 too
+drivers/media/vout/hdmitx21/hdmi_tx_main.c:sdr_mode == 0 || hdr_mode == 1) {:1
+# 0000-06: hdr_mode / sdr_mode user settings back
+drivers/media/enhancement/amvecm/amcsc.c:uint hdr_mode; /* 0: hdr->hdr, 1:hdr->sdr, 2:auto */:1
+drivers/media/enhancement/amvecm/amcsc_pip.c:if (hdr_mode == 0 && is_video_layer_on(oth_path) &&:1
+# 0000-08: FLAG_USE_SINK_MIN_MAX on by default again
+drivers/media/enhancement/amdolby_vision/amdv.c:unsigned int dolby_vision_flags = FLAG_BYPASS_VPP | FLAG_FORCE_CVM | FLAG_USE_SINK_MIN_MAX;:1
+# 0000-10: the OSD HDR module bypassed only for policy 2 with a bypassed target
+drivers/media/enhancement/amvecm/amcsc_pip.c:    target_format[vd_path] == BT_BYPASS) {:3
+
 # --- 0001 / 0006 / 0007: DM target luminance overrides -----------------------
 drivers/media/enhancement/amdolby_vision/amdv.c:static unsigned int amdv_target_max_override;:1
 drivers/media/enhancement/amdolby_vision/amdv.c:module_param(amdv_target_min_override, uint, 0664);:1
 drivers/media/enhancement/amdolby_vision/amdv.c:static unsigned int amdv_target_min = AMDV_TARGET_MIN_DEFAULT;:1
+# 0006: the XOR "squares" are real squares (pristine 2, patched 0)
+drivers/media/enhancement/amdolby_vision/amdv.c:tmin_lum ^ 2:0
+drivers/media/enhancement/amdolby_vision/amdv.c:* vinfo->vout_device->dv_info->tmin_lum):1
+# 0007: the overrides win in the multi control path too
+drivers/media/enhancement/amdolby_vision/amdv.c:amdv_target_min_override ? amdv_target_min_override : amdv_target_min;:2
+drivers/media/enhancement/amdolby_vision/amdv.c:new_m_dovi_setting.set_target_min_lum = amdv_target_min;:0
 
 # --- 0002 / 0005: DV VSIF hold across a disc session -------------------------
 drivers/media/enhancement/amdolby_vision/amdv.c:static bool dolby_vision_vsif_hold;:1
@@ -56,6 +81,9 @@ drivers/media/enhancement/amdolby_vision/amdv.c:static bool amdv_lldv_vsvdb_cap;
 
 # --- 0009: consumer IEC60958 channel status for multi-channel LPCM -----------
 sound/soc/amlogic/auge/tdm.c:MULTI_LPCM:2
+# (MULTI_LPCM stays 2 either way: the patch removes one and adds one)
+sound/soc/amlogic/auge/tdm.c:cs_codec_type = (codec_type == AUD_CODEC_TYPE_MULTI_LPCM) ?:1
+sound/soc/amlogic/auge/tdm.c:aud_param->status[0] = 0x15;:0
 
 # --- 0010: establish the ALSA channel map before the first prepare -----------
 # Created at .open, removed at .close - the control's lifetime must bracket the
@@ -292,3 +320,6 @@ drivers/media/enhancement/amdolby_vision/amdv.c:amdv_target_min = AMDV_TARGET_MI
 drivers/media/enhancement/amdolby_vision/amdv.c:module_param_cb(amdv_target_max_override,:1
 # 0043: 48 kHz 36-bit CTS at 25.175 MHz is 56250
 drivers/media/vout/hdmitx_common/hdmitx_audio.c:.cts_36bit = 58250,:0
+# 0030: HDR10+ peak luminance tables bounded to 25x25
+drivers/media/enhancement/amvecm/hdr/am_hdr10_plus.c:#define PK_LUMI_DIM 25:1
+drivers/media/enhancement/amvecm/hdr/am_hdr10_plus.c:if (i < PK_LUMI_DIM && j < PK_LUMI_DIM):2
