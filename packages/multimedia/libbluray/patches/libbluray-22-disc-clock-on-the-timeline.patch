@@ -115,8 +115,8 @@ stale jar to a later disc with the same jar path. A class with broken
 debug info is patched with it dropped; a ClassFormatError from
 defineClass retries once stripped (BDJClassFileTransformer.strip),
 patched again (DVBClassLoader gains this fallback). A class the patcher
-cannot parse is defined unpatched, except one that names the Timer
-types, which fails (ClassNotFoundException).
+cannot parse is defined unpatched with an ERROR, except one that names
+the Timer types, which fails with an ERROR naming it.
 
 Off (bluray.disctime.off): no patcher and no definer; BDJClassLoader's
 findClass, its strip path and the Evangelion ReplaceMethodPatcher are
@@ -614,10 +614,10 @@ index 0f47a87f..0274dcbc 100644
          this.threadGroup = BDJThreadGroup.create(Integer.toHexString(appid.getOID()) + "." +
 diff --git a/src/libbluray/bdj/java/org/videolan/DiscClassDefiner.java b/src/libbluray/bdj/java/org/videolan/DiscClassDefiner.java
 new file mode 100644
-index 00000000..03368fc6
+index 00000000..9da95b7e
 --- /dev/null
 +++ b/src/libbluray/bdj/java/org/videolan/DiscClassDefiner.java
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,412 @@
 +/*
 + * This file is part of libbluray
 + *
@@ -669,8 +669,8 @@ index 00000000..03368fc6
 + * the jar manifest with URLClassLoader's sealing check. Directory
 + * AppCaches: the directory URL, no signers, no manifest.
 + *
-+ * A class the patcher cannot parse is defined unpatched; one whose
-+ * constant pool names the Timer types fails (ClassNotFoundException),
++ * A class the patcher cannot parse is defined unpatched with an ERROR;
++ * one whose constant pool names the Timer types fails (ERROR naming it),
 + * since an unremapped class next to remapped ones would give LinkageError.
 + * A ClassFormatError from defineClass retries once with debug info
 + * stripped (BDJClassFileTransformer.strip), patched again.
@@ -755,7 +755,12 @@ index 00000000..03368fc6
 +    private DiscClassPatcher.Result patch(String name, byte[] b) throws ClassNotFoundException {
 +        DiscClassPatcher.Result r = patcher.patch(name, b, this);
 +        if (r.kind == DiscClassPatcher.R_FAILED) {
++            logger.error("class " + name + " names java.util.Timer/TimerTask and cannot be" +
++                         " remapped, not defined: " + r.error);
 +            throw new ClassNotFoundException(name);
++        }
++        if (r.kind == DiscClassPatcher.R_UNPARSEABLE) {
++            logger.error("class " + name + " cannot be patched, defined unpatched: " + r.error);
 +        }
 +        if (r.debugDropped) {
 +            logger.error("class " + name + " patched with its debug info dropped (unparseable)");
@@ -1027,10 +1032,10 @@ index 00000000..03368fc6
 +}
 diff --git a/src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java b/src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java
 new file mode 100644
-index 00000000..9d132e77
+index 00000000..c81d3651
 --- /dev/null
 +++ b/src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java
-@@ -0,0 +1,429 @@
+@@ -0,0 +1,431 @@
 +/*
 + * This file is part of libbluray
 + *
@@ -1171,18 +1176,20 @@ index 00000000..9d132e77
 +     */
 +    public static final int R_UNCHANGED   = 0;  /* bytes are the input */
 +    public static final int R_PATCHED     = 1;
-+    public static final int R_UNPARSEABLE = 2;  /* bytes are the input */
++    public static final int R_UNPARSEABLE = 2;  /* bytes are the input; ERROR logged by the caller */
 +    public static final int R_FAILED      = 3;  /* names the Timer types and cannot be remapped */
 +
 +    public static final class Result {
 +        public final int kind;
 +        public final byte[] bytes;
 +        public final boolean debugDropped;
++        public final Throwable error;
 +
-+        Result(int kind, byte[] bytes, boolean debugDropped) {
++        Result(int kind, byte[] bytes, boolean debugDropped, Throwable error) {
 +            this.kind = kind;
 +            this.bytes = bytes;
 +            this.debugDropped = debugDropped;
++            this.error = error;
 +        }
 +    }
 +
@@ -1196,7 +1203,7 @@ index 00000000..9d132e77
 +        }
 +
 +        if (scan != null && !scan.timeNames && !namesTimer)
-+            return new Result(R_UNCHANGED, b, false);
++            return new Result(R_UNCHANGED, b, false, null);
 +
 +        byte[] out;
 +        boolean debugDropped = false;
@@ -1218,15 +1225,15 @@ index 00000000..9d132e77
 +            } catch (VirtualMachineError e) {
 +                throw e;
 +            } catch (Throwable t2) {
-+                return new Result(namesTimer ? R_FAILED : R_UNPARSEABLE, b, false);
++                return new Result(namesTimer ? R_FAILED : R_UNPARSEABLE, b, false, t2);
 +            }
 +        }
 +
 +        int rewrites = c[K_MILLIS] + c[K_NANOS] + c[K_SLEEP] + c[K_WAIT] + c[K_JOIN];
 +        if (rewrites == 0 && !namesTimer)
-+            return new Result(R_UNCHANGED, b, false);
++            return new Result(R_UNCHANGED, b, false, null);
 +
-+        return new Result(R_PATCHED, out, debugDropped);
++        return new Result(R_PATCHED, out, debugDropped, null);
 +    }
 +
 +    private static final String DISC_TIME = "org/videolan/DiscTime";

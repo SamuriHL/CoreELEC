@@ -111,7 +111,7 @@ src/libbluray/bdj/java/org/dvb/lang/DVBClassLoader.java:protected Package define
 src/libbluray/bdj/java/org/videolan/BDJClassLoader.java:return definePackage(name, specTitle, specVersion, specVendor, implTitle, implVersion, implVendor, sealBase);:1
 src/libbluray/bdj/java/org/videolan/BDJXletContext.java:DiscClassPatcher discPatcher = DiscClassPatcher.create();:1
 src/libbluray/bdj/java/org/videolan/DiscClassDefiner.java:abstract class DiscClassDefiner:1
-src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java:Result(int kind, byte[] bytes, boolean debugDropped) {:1
+src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java:Result(int kind, byte[] bytes, boolean debugDropped, Throwable error) {:1
 src/libbluray/bdj/java/org/videolan/DiscTime.java:public static void waitOn(Object obj, long timeout) throws InterruptedException {:1
 src/libbluray/bdj/java/org/videolan/DiscTimer.java:thread = new TimerThread(Thread.currentThread().getThreadGroup(), name, queue, wallClock);:1
 src/libbluray/bdj/java/org/videolan/DiscTimerTask.java:public abstract class DiscTimerTask implements Runnable {:1
