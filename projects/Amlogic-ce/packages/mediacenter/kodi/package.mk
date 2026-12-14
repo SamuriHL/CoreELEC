@@ -15,6 +15,14 @@ PKG_DEPENDS_HOST="toolchain"
 PKG_LONGDESC="A free and open source cross-platform media player."
 PKG_BUILD_FLAGS="+speed"
 
+# Test build: RP_TEST_HOOKS=yes in the build environment compiles Kodi with
+# the real_player test hooks (-DRP_TEST_HOOKS=ON). Unset, nothing changes.
+# The stamp makes a switch either way unpack and configure Kodi afresh, so
+# no stale CMake cache or binary carries the hooks across.
+if [ "${RP_TEST_HOOKS}" = "yes" ]; then
+  PKG_STAMP="RP_TEST_HOOKS=yes"
+fi
+
 post_unpack() {
   if [ -f ${DISTRO_DIR}/${DISTRO}/splash/${DEVICE}/splash-1080.png ]; then
     rm -rf $(get_build_dir ${PKG_NAME})/media/splash.*
@@ -286,6 +294,10 @@ configure_package() {
                          ${KODI_ALSA} \
                          ${KODI_PULSEAUDIO} \
                          ${KODI_PIPEWIRE}"
+
+  if [ "${RP_TEST_HOOKS}" = "yes" ]; then
+    PKG_CMAKE_OPTS_TARGET+=" -DRP_TEST_HOOKS=ON"
+  fi
 }
 
 prepare_libdvd_library() {
