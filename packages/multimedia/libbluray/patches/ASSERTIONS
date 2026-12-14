@@ -111,8 +111,8 @@ src/libbluray/bdj/java/org/dvb/lang/DVBClassLoader.java:protected Package define
 src/libbluray/bdj/java/org/videolan/BDJClassLoader.java:return definePackage(name, specTitle, specVersion, specVendor, implTitle, implVersion, implVendor, sealBase);:1
 src/libbluray/bdj/java/org/videolan/BDJXletContext.java:DiscClassPatcher discPatcher = DiscClassPatcher.create();:1
 src/libbluray/bdj/java/org/videolan/DiscClassDefiner.java:abstract class DiscClassDefiner:1
-src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java:Result(int kind, byte[] bytes, boolean timerRemapped, boolean debugDropped, int[] counts, Throwable error) {:1
-src/libbluray/bdj/java/org/videolan/DiscTime.java:static final int D_TIMER_FROZEN_RECHECKS     = 10; /* DiscTimer queue waits that found disc time frozen */:1
+src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java:Result(int kind, byte[] bytes, boolean debugDropped) {:1
+src/libbluray/bdj/java/org/videolan/DiscTime.java:public static void waitOn(Object obj, long timeout) throws InterruptedException {:1
 src/libbluray/bdj/java/org/videolan/DiscTimer.java:thread = new TimerThread(Thread.currentThread().getThreadGroup(), name, queue, wallClock);:1
 src/libbluray/bdj/java/org/videolan/DiscTimerTask.java:public abstract class DiscTimerTask implements Runnable {:1
 src/libbluray/bdj/java/org/videolan/Libbluray.java:return "true".equals(System.getProperty("bluray.disctime.off"));:1
@@ -124,6 +124,16 @@ src/libbluray/bluray.h:BD_PUBLIC void     bd_disc_clock_set(int running, int64_t
 src/libbluray/decoders/graphics_controller.c:gc->user_timeout += disc_time_90k();:1
 src/util/time.c:uint64_t disc_time_90k(void):1
 src/util/time.h:BD_PRIVATE uint64_t disc_time_90k(void);                    /* disc time, 90 kHz (bd_get_scr() when off) */:1
+# 22 RC1: its DISCDIAG TEMP diagnostics were removed and stay out
+src/util/time.c:DISCDIAG:0
+src/libbluray/bdj/bdj.c:DISCDIAG:0
+src/libbluray/bdj/java/org/videolan/DiscTime.java:DISCDIAG:0
+src/libbluray/bdj/java/org/videolan/DiscTimer.java:DISCDIAG:0
+src/libbluray/bdj/java/org/videolan/DiscClassDefiner.java:DISCDIAG:0
+src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java:DISCDIAG:0
+src/libbluray/bdj/java/org/videolan/BDJClassLoader.java:DISCDIAG:0
+src/libbluray/bdj/java/org/videolan/BDJXletContext.java:DISCDIAG:0
+src/libbluray/bdj/java/org/videolan/DiscTime.java:diagCount:0
 # 23 bdj: an Ixc call into a callee destroyed during the call fails fast
 src/libbluray/bdj/java/org/videolan/IxcRegistryImpl.java:if (callee.isReleased() || callee.getXletEnds() != calleeEnds) {:1
 src/libbluray/bdj/java/org/videolan/IxcRegistryImpl.java:invoke(): callee destroyed during remote execution, call abandoned:1

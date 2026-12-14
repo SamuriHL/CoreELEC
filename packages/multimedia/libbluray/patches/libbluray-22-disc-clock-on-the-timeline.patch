@@ -25,7 +25,7 @@ latest segment in force at t (from_mono = the write's instant <= t), so
 an instant before the latest write (patch 17's start conversion, up to
 ~100 ms after T0) is not moved by a freeze or run written in between,
 and a pending future RUN keeps it frozen until its anchor. Instants
-older than the ring use the oldest segment, counted (DISCDIAG TEMP).
+older than the ring use the oldest segment.
 
 The graphics controller's eight bd_get_scr() reads use the disc clock
 in 90 kHz units (bd_get_scr() when disc time is off).
@@ -41,8 +41,6 @@ start before Libbluray.init.
 Rule: the clock mutex guards a copy of a few words; nothing logs, calls
 into Java or takes another lock under it.
 
-DISCDIAG TEMP: every clock write is logged.
-
 2. BD-J helpers, DiscTimer and the source changes.
 
 org.videolan.DiscTime: currentTimeMillis() (no synchronized: the
@@ -57,7 +55,7 @@ with disc time short waits again, in slices of min(remaining, 50) ms
 only while frozen; a remainder rounds up (never a wait(0)); deadlines
 saturate. waitOn returns at once on an early wake; a notify coinciding
 with a wall timeout during a freeze is lost until the disc deadline
-(inherent to wait(J)), counted.
+(inherent to wait(J)).
 
 org.videolan.DiscTimer / DiscTimerTask: java.util.Timer / TimerTask
 (OpenJDK 8 semantics) on disc ms, not final, the timer thread created
@@ -79,11 +77,6 @@ Left on wall time: BDRootWindow's 40 ms flush timer, the xlet stop and
 and the AWT key/mouse event `when` (java.awt.BDJHelper): JDK 8's
 type-ahead markers compare it against wall-stamped invokeLater events,
 so a disc-stamped key after a freeze would go to the old focus owner.
-
-DISCDIAG TEMP: per-kind counters (sleep frozen waits and slices, waitOn
-early wakes / timeouts / re-waits / timeouts after a freeze, joinOn,
-DiscTimer firings and frozen re-checks), logged at most once per 10 s,
-at xlet shutdown and before the next disc's start (then reset).
 
 3. The disc class patcher and one define path.
 
@@ -122,8 +115,8 @@ stale jar to a later disc with the same jar path. A class with broken
 debug info is patched with it dropped; a ClassFormatError from
 defineClass retries once stripped (BDJClassFileTransformer.strip),
 patched again (DVBClassLoader gains this fallback). A class the patcher
-cannot parse is defined unpatched with an ERROR, except one that names
-the Timer types, which fails with an ERROR naming it.
+cannot parse is defined unpatched, except one that names the Timer
+types, which fails (ClassNotFoundException).
 
 Off (bluray.disctime.off): no patcher and no definer; BDJClassLoader's
 findClass, its strip path and the Evangelion ReplaceMethodPatcher are
@@ -131,16 +124,10 @@ today's, and DVBClassLoader is today's. On: the Evangelion patcher is
 not installed (DiscTime.currentTimeMillis goes through the native's
 mutex, the barrier it needed).
 
-DISCDIAG TEMP: per loader, a line per jar at its first class (signed,
-manifest, sealed) and a summary (classes, patched, timer_remapped,
-stripped, debug_dropped, signed, counts by rewrite kind, calls kept as
-overrides / unresolved, "java.util.Timer" strings, failures by class)
-after the xlet class load, at xlet shutdown and at most once per 10 s.
-
 
 ---
 diff --git a/src/libbluray/bdj/bdj.c b/src/libbluray/bdj/bdj.c
-index 3d726e8b..409cf82b 100644
+index 3d726e8b..aa29c726 100644
 --- a/src/libbluray/bdj/bdj.c
 +++ b/src/libbluray/bdj/bdj.c
 @@ -32,6 +32,7 @@
@@ -193,7 +180,7 @@ index 3d726e8b..409cf82b 100644
  static int _bdj_init(JNIEnv *env, struct bluray *bd, const char *disc_root, const char *bdj_disc_id,
                       BDJ_CONFIG *storage)
  {
-@@ -774,6 +810,15 @@ static int _bdj_init(JNIEnv *env, struct bluray *bd, const char *disc_root, cons
+@@ -774,6 +810,13 @@ static int _bdj_init(JNIEnv *env, struct bluray *bd, const char *disc_root, cons
          BD_DEBUG(DBG_BDJ | DBG_CRIT, "Couldn't register native methods.\n");
      }
  
@@ -202,8 +189,6 @@ index 3d726e8b..409cf82b 100644
 +    {
 +        int off = disc_clock_off();
 +        _bdj_set_property(env, "bluray.disctime.off", off ? "true" : "false");
-+        /* DISCDIAG TEMP */
-+        BD_DEBUG(DBG_BDJ | DBG_CRIT, "DISCDIAG TEMP bluray.disctime.off=%s\n", off ? "true" : "false");
 +    }
 +
      // initialize class org.videolan.Libbluray
@@ -396,7 +381,7 @@ index dff33d37..73e85532 100644
          boolean result = false;
  
 diff --git a/src/libbluray/bdj/java/org/dvb/lang/DVBClassLoader.java b/src/libbluray/bdj/java/org/dvb/lang/DVBClassLoader.java
-index 905c610c..65263339 100644
+index 905c610c..4a640c27 100644
 --- a/src/libbluray/bdj/java/org/dvb/lang/DVBClassLoader.java
 +++ b/src/libbluray/bdj/java/org/dvb/lang/DVBClassLoader.java
 @@ -26,6 +26,9 @@ import java.security.PermissionCollection;
@@ -429,7 +414,7 @@ index 905c610c..65263339 100644
 +            DiscClassPatcher p = DiscClassPatcher.create();
 +            if (p == null)
 +                return null;
-+            return new DiscClassDefiner(p, "DVBClassLoader") {
++            return new DiscClassDefiner(p) {
 +                protected URL findOwnResource(String path) {
 +                    return findOwnResourceQuiet(path);
 +                }
@@ -476,7 +461,7 @@ index 905c610c..65263339 100644
                          throws IllegalArgumentException {
              return super.definePackage(name, man, url);
 diff --git a/src/libbluray/bdj/java/org/videolan/BDJClassLoader.java b/src/libbluray/bdj/java/org/videolan/BDJClassLoader.java
-index b10451c6..2c5337ab 100644
+index b10451c6..75e80f5c 100644
 --- a/src/libbluray/bdj/java/org/videolan/BDJClassLoader.java
 +++ b/src/libbluray/bdj/java/org/videolan/BDJClassLoader.java
 @@ -27,9 +27,11 @@ import java.io.InputStream;
@@ -520,21 +505,21 @@ index b10451c6..2c5337ab 100644
          super(urls);
          this.xletClass = xletClass;
  
-@@ -127,11 +131,62 @@ class BDJClassLoader extends URLClassLoader {
+@@ -127,6 +131,47 @@ class BDJClassLoader extends URLClassLoader {
              xletClasses = a.getXletClasses();
          }
          this.patcher = patcher;
 +
 +        /* disc time on: every disc class through the one define path */
 +        if (discPatcher != null)
-+            definer = new Definer(discPatcher, "BDJClassLoader(" + xletClass + ")");
++            definer = new Definer(discPatcher);
 +        else
 +            definer = null;
 +    }
 +
 +    private final class Definer extends DiscClassDefiner {
-+        Definer(DiscClassPatcher p, String name) {
-+            super(p, name);
++        Definer(DiscClassPatcher p) {
++            super(p);
 +        }
 +        protected URL findOwnResource(String path) {
 +            return findOwnResourceQuiet(path);
@@ -561,12 +546,6 @@ index b10451c6..2c5337ab 100644
 +        return super.findResource(path);
 +    }
 +
-+    /* DISCDIAG TEMP */
-+    protected void discDiagReport(String why) {
-+        if (definer != null)
-+            definer.report(why);
-+    }
-+
 +    public void close() throws IOException {
 +        if (definer != null)
 +            definer.close();
@@ -574,17 +553,7 @@ index b10451c6..2c5337ab 100644
      }
  
      protected Xlet loadXlet() throws ClassNotFoundException,
-             IllegalAccessException, InstantiationException {
--        return (Xlet)loadClass(xletClass).newInstance();
-+        try {
-+            return (Xlet)loadClass(xletClass).newInstance();
-+        } finally {
-+            discDiagReport("xlet loaded");
-+        }
-     }
- 
-     protected void update(AppCache[] appCaches, String basePath, String classPathExt, String xletClass) {
-@@ -150,6 +205,8 @@ class BDJClassLoader extends URLClassLoader {
+@@ -150,6 +195,8 @@ class BDJClassLoader extends URLClassLoader {
          }
          for (int i = 0; i < classPath.size(); i++)
              addURL((URL)classPath.get(i));
@@ -593,7 +562,7 @@ index b10451c6..2c5337ab 100644
          this.xletClass = xletClass;
      }
  
-@@ -253,6 +310,11 @@ class BDJClassLoader extends URLClassLoader {
+@@ -253,6 +300,11 @@ class BDJClassLoader extends URLClassLoader {
  
      protected Class findClass(String name) throws ClassNotFoundException {
  
@@ -605,7 +574,7 @@ index b10451c6..2c5337ab 100644
          if (patcher != null) {
              try {
                  byte[] b = loadClassCode(name);
-@@ -335,6 +397,7 @@ class BDJClassLoader extends URLClassLoader {
+@@ -335,6 +387,7 @@ class BDJClassLoader extends URLClassLoader {
      private String xletClass;
  
      private final BDJClassFilePatcher patcher;
@@ -614,7 +583,7 @@ index b10451c6..2c5337ab 100644
      private Map bootClasses;  /* additional bootstrap classes */
      private Map xletClasses;  /* fallback for possibly missing classes */
 diff --git a/src/libbluray/bdj/java/org/videolan/BDJXletContext.java b/src/libbluray/bdj/java/org/videolan/BDJXletContext.java
-index 0f47a87f..415aa267 100644
+index 0f47a87f..0274dcbc 100644
 --- a/src/libbluray/bdj/java/org/videolan/BDJXletContext.java
 +++ b/src/libbluray/bdj/java/org/videolan/BDJXletContext.java
 @@ -45,8 +45,14 @@ public class BDJXletContext implements javax.tv.xlet.XletContext, javax.microedi
@@ -643,23 +612,12 @@ index 0f47a87f..415aa267 100644
          this.container = container;
  
          this.threadGroup = BDJThreadGroup.create(Integer.toHexString(appid.getOID()) + "." +
-@@ -516,6 +523,10 @@ public class BDJXletContext implements javax.tv.xlet.XletContext, javax.microedi
- 
-         threadGroup.stopAll(1000);
- 
-+        /* DISCDIAG TEMP */
-+        DiscTime.diagReport("xlet shutdown");
-+        loader.discDiagReport("xlet shutdown");
-+
-         try {
-             Method m;
-             m = loader.getClass().getMethod("close", new Class[0]);
 diff --git a/src/libbluray/bdj/java/org/videolan/DiscClassDefiner.java b/src/libbluray/bdj/java/org/videolan/DiscClassDefiner.java
 new file mode 100644
-index 00000000..1a989cb2
+index 00000000..03368fc6
 --- /dev/null
 +++ b/src/libbluray/bdj/java/org/videolan/DiscClassDefiner.java
-@@ -0,0 +1,518 @@
+@@ -0,0 +1,407 @@
 +/*
 + * This file is part of libbluray
 + *
@@ -694,7 +652,6 @@ index 00000000..1a989cb2
 +import java.security.PrivilegedActionException;
 +import java.security.PrivilegedExceptionAction;
 +import java.util.HashMap;
-+import java.util.HashSet;
 +import java.util.Iterator;
 +import java.util.jar.Attributes;
 +import java.util.jar.JarEntry;
@@ -712,8 +669,8 @@ index 00000000..1a989cb2
 + * the jar manifest with URLClassLoader's sealing check. Directory
 + * AppCaches: the directory URL, no signers, no manifest.
 + *
-+ * A class the patcher cannot parse is defined unpatched with an ERROR;
-+ * one whose constant pool names the Timer types fails (ERROR naming it),
++ * A class the patcher cannot parse is defined unpatched; one whose
++ * constant pool names the Timer types fails (ClassNotFoundException),
 + * since an unremapped class next to remapped ones would give LinkageError.
 + * A ClassFormatError from defineClass retries once with debug info
 + * stripped (BDJClassFileTransformer.strip), patched again.
@@ -724,9 +681,8 @@ index 00000000..1a989cb2
 + */
 +public abstract class DiscClassDefiner implements DiscClassPatcher.Resolver {
 +
-+    protected DiscClassDefiner(DiscClassPatcher patcher, String loaderName) {
++    protected DiscClassDefiner(DiscClassPatcher patcher) {
 +        this.patcher = patcher;
-+        this.loaderName = loaderName;
 +    }
 +
 +    /* the loader's own resource (its URLs only, no parent) */
@@ -769,7 +725,6 @@ index 00000000..1a989cb2
 +            logger.error("loading " + name + " failed: " + e);
 +            throw new ClassNotFoundException(name);
 +        }
-+        noteJar(l);
 +
 +        DiscClassPatcher.Result r = patch(name, l.bytes);
 +        Class c;
@@ -792,39 +747,18 @@ index 00000000..1a989cb2
 +                logger.error("Class rewriting failed: " + t);
 +                throw new ClassNotFoundException(name);
 +            }
-+            count(D_STRIPPED, 1);
 +        }
 +
-+        count(D_CLASSES, 1);
-+        if (r.kind == DiscClassPatcher.R_PATCHED)
-+            count(D_PATCHED, 1);
-+        if (r.timerRemapped)
-+            count(D_TIMER_REMAPPED, 1);
-+        if (l.cs.getCodeSigners() != null)
-+            count(D_SIGNED, 1);
-+        maybeReport();
 +        return c;
 +    }
 +
 +    private DiscClassPatcher.Result patch(String name, byte[] b) throws ClassNotFoundException {
 +        DiscClassPatcher.Result r = patcher.patch(name, b, this);
-+        synchronized (this) {
-+            for (int i = 0; i < DiscClassPatcher.K_COUNT; i++)
-+                kinds[i] += r.counts[i];
-+        }
 +        if (r.kind == DiscClassPatcher.R_FAILED) {
-+            logger.error("DISCDIAG TEMP disc time: class " + name + " names java.util.Timer/TimerTask and cannot be" +
-+                         " remapped, not defined: " + r.error);
-+            fail(name, "timer_unparseable");
 +            throw new ClassNotFoundException(name);
-+        }
-+        if (r.kind == DiscClassPatcher.R_UNPARSEABLE) {
-+            logger.error("DISCDIAG TEMP disc time: class " + name + " cannot be patched, defined unpatched: " + r.error);
-+            fail(name, "unpatched");
 +        }
 +        if (r.debugDropped) {
 +            logger.error("class " + name + " patched with its debug info dropped (unparseable)");
-+            count(D_DEBUG_DROPPED, 1);
 +        }
 +        return r;
 +    }
@@ -1087,103 +1021,16 @@ index 00000000..1a989cb2
 +        return b == null ? null : DiscClassPatcher.readClassInfo(b);
 +    }
 +
-+    /*
-+     * DISCDIAG TEMP: per loader counts, a line per jar at its first class,
-+     * a summary at most once per 10 s, after the xlet class load and at
-+     * xlet shutdown; every failure is logged with its class name.
-+     */
-+
-+    private static final int D_CLASSES        = 0;
-+    private static final int D_PATCHED        = 1;
-+    private static final int D_TIMER_REMAPPED = 2;
-+    private static final int D_STRIPPED       = 3;
-+    private static final int D_DEBUG_DROPPED  = 4;
-+    private static final int D_SIGNED         = 5;
-+    private static final int D_COUNT          = 6;
-+    private static final String[] D_NAMES = {
-+        "classes", "patched", "timer_remapped", "stripped", "debug_dropped", "signed",
-+    };
-+
-+    private final long[] counts = new long[D_COUNT];
-+    private final long[] kinds = new long[DiscClassPatcher.K_COUNT];
-+    private final StringBuffer failures = new StringBuffer();
-+    private int failureCount = 0;
-+    private final HashSet jarsSeen = new HashSet();
-+    private boolean dirty = false;
-+    private long lastReportNs = System.nanoTime();
-+    private static final long REPORT_PERIOD_NS = 10000000000L;
-+
-+    private synchronized void count(int kind, int n) {
-+        counts[kind] += n;
-+        dirty = true;
-+    }
-+
-+    private synchronized void fail(String name, String why) {
-+        failureCount++;
-+        if (failures.length() < 2000)
-+            failures.append(' ').append(name).append('(').append(why).append(')');
-+        dirty = true;
-+    }
-+
-+    private void noteJar(Loaded l) {
-+        String key = l.url.toExternalForm();
-+        synchronized (this) {
-+            if (!jarsSeen.add(key))
-+                return;
-+        }
-+        logger.info("DISCDIAG TEMP disc time: " + loaderName + " loads from " + key +
-+                    " signed=" + (l.cs.getCodeSigners() != null) +
-+                    " manifest=" + (l.man != null) +
-+                    " sealed=" + (l.man != null && "true".equalsIgnoreCase(
-+                                      l.man.getMainAttributes().getValue(Attributes.Name.SEALED))));
-+    }
-+
-+    private void maybeReport() {
-+        report(null, false);
-+    }
-+
-+    public void report(String why) {
-+        report(why, true);
-+    }
-+
-+    private void report(String why, boolean force) {
-+        String msg;
-+        synchronized (this) {
-+            long now = System.nanoTime();
-+            if (!dirty)
-+                return;
-+            if (!force && now - lastReportNs < REPORT_PERIOD_NS)
-+                return;
-+            lastReportNs = now;
-+            dirty = false;
-+            StringBuffer sb = new StringBuffer("DISCDIAG TEMP disc time patcher ");
-+            sb.append(loaderName);
-+            if (why != null)
-+                sb.append(" (").append(why).append(")");
-+            sb.append(':');
-+            for (int i = 0; i < D_COUNT; i++)
-+                sb.append(' ').append(D_NAMES[i]).append('=').append(counts[i]);
-+            for (int i = 0; i < DiscClassPatcher.K_COUNT; i++)
-+                sb.append(' ').append(DiscClassPatcher.K_NAMES[i]).append('=').append(kinds[i]);
-+            sb.append(" failures=").append(failureCount);
-+            if (failureCount > 0)
-+                sb.append(" [").append(failures.toString().trim()).append(']');
-+            msg = sb.toString();
-+        }
-+        logger.info(msg);
-+    }
-+
 +    private final DiscClassPatcher patcher;
-+    private final String loaderName;
 +
 +    private static final Logger logger = Logger.getLogger(DiscClassDefiner.class.getName());
 +}
 diff --git a/src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java b/src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java
 new file mode 100644
-index 00000000..adead205
+index 00000000..9d132e77
 --- /dev/null
 +++ b/src/libbluray/bdj/java/org/videolan/DiscClassPatcher.java
-@@ -0,0 +1,463 @@
+@@ -0,0 +1,429 @@
 +/*
 + * This file is part of libbluray
 + *
@@ -1243,8 +1090,7 @@ index 00000000..adead205
 + * (JDK / libbluray classes only). Anything unresolved is left unchanged.
 + *
 + * The patcher holds no state: one instance per xlet context, the per
-+ * loader state (class info cache, DISCDIAG counts) is in the Resolver /
-+ * Stats the caller passes.
++ * loader state (class info cache) is in the Resolver the caller passes.
 + */
 +public final class DiscClassPatcher {
 +
@@ -1310,46 +1156,33 @@ index 00000000..adead205
 +    }
 +
 +    /*
-+     * DISCDIAG TEMP: counts by rewrite kind, per loader
++     * rewrites by kind: a class with none (and no Timer names) is defined
++     * from its original bytes
 +     */
 +    public static final int K_MILLIS          = 0;
 +    public static final int K_NANOS           = 1;
 +    public static final int K_SLEEP           = 2;
 +    public static final int K_WAIT            = 3;
 +    public static final int K_JOIN            = 4;
-+    public static final int K_KEPT_OVERRIDE   = 5;  /* a disc class declares the name+desc */
-+    public static final int K_KEPT_UNRESOLVED = 6;  /* chain not resolvable */
-+    public static final int K_REFLECT_TIMER   = 7;  /* "java.util.Timer*" string in the pool (ClassCastException risk) */
-+    public static final int K_COUNT           = 8;
-+
-+    public static final String[] K_NAMES = {
-+        "millis", "nanos", "sleep", "wait", "join",
-+        "kept_override", "kept_unresolved", "reflect_timer_name",
-+    };
++    public static final int K_COUNT           = 5;
 +
 +    /*
 +     * result
 +     */
 +    public static final int R_UNCHANGED   = 0;  /* bytes are the input */
 +    public static final int R_PATCHED     = 1;
-+    public static final int R_UNPARSEABLE = 2;  /* bytes are the input; ERROR logged by the caller */
++    public static final int R_UNPARSEABLE = 2;  /* bytes are the input */
 +    public static final int R_FAILED      = 3;  /* names the Timer types and cannot be remapped */
 +
 +    public static final class Result {
 +        public final int kind;
 +        public final byte[] bytes;
-+        public final boolean timerRemapped;
 +        public final boolean debugDropped;
-+        public final int[] counts;
-+        public final Throwable error;
 +
-+        Result(int kind, byte[] bytes, boolean timerRemapped, boolean debugDropped, int[] counts, Throwable error) {
++        Result(int kind, byte[] bytes, boolean debugDropped) {
 +            this.kind = kind;
 +            this.bytes = bytes;
-+            this.timerRemapped = timerRemapped;
 +            this.debugDropped = debugDropped;
-+            this.counts = counts;
-+            this.error = error;
 +        }
 +    }
 +
@@ -1362,12 +1195,8 @@ index 00000000..adead205
 +            namesTimer = rawContains(b, "java/util/Timer");
 +        }
 +
-+        int[] counts = new int[K_COUNT];
-+        if (scan != null && scan.reflectTimer)
-+            counts[K_REFLECT_TIMER]++;
-+
 +        if (scan != null && !scan.timeNames && !namesTimer)
-+            return new Result(R_UNCHANGED, b, false, false, counts, null);
++            return new Result(R_UNCHANGED, b, false);
 +
 +        byte[] out;
 +        boolean debugDropped = false;
@@ -1389,18 +1218,15 @@ index 00000000..adead205
 +            } catch (VirtualMachineError e) {
 +                throw e;
 +            } catch (Throwable t2) {
-+                return new Result(namesTimer ? R_FAILED : R_UNPARSEABLE, b, false, false, counts, t2);
++                return new Result(namesTimer ? R_FAILED : R_UNPARSEABLE, b, false);
 +            }
 +        }
 +
-+        for (int i = 0; i < K_COUNT; i++)
-+            counts[i] += c[i];
-+
 +        int rewrites = c[K_MILLIS] + c[K_NANOS] + c[K_SLEEP] + c[K_WAIT] + c[K_JOIN];
 +        if (rewrites == 0 && !namesTimer)
-+            return new Result(R_UNCHANGED, b, false, false, counts, null);
++            return new Result(R_UNCHANGED, b, false);
 +
-+        return new Result(R_PATCHED, out, namesTimer, debugDropped, counts, null);
++        return new Result(R_PATCHED, out, debugDropped);
 +    }
 +
 +    private static final String DISC_TIME = "org/videolan/DiscTime";
@@ -1484,7 +1310,6 @@ index 00000000..adead205
 +                        super.visitMethodInsn(Opcodes.INVOKESTATIC, DISC_TIME, "sleep", desc, false);
 +                        return;
 +                    }
-+                    count(counts, r);
 +                }
 +            } else if (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKESPECIAL ||
 +                       opcode == Opcodes.INVOKEINTERFACE) {
@@ -1498,7 +1323,6 @@ index 00000000..adead205
 +                                                  j1 ? "(Ljava/lang/Object;J)V" : "(Ljava/lang/Object;JI)V", false);
 +                            return;
 +                        }
-+                        count(counts, r);
 +                    } else if (name.equals("join")) {
 +                        int r = cls.resolve(owner, name, desc, true);
 +                        if (r == T_JDK) {
@@ -1507,19 +1331,11 @@ index 00000000..adead205
 +                                                  j1 ? "(Ljava/lang/Thread;J)V" : "(Ljava/lang/Thread;JI)V", false);
 +                            return;
 +                        }
-+                        count(counts, r);
 +                    }
 +                }
 +            }
 +
 +            super.visitMethodInsn(opcode, owner, name, desc, itf);
-+        }
-+
-+        private static void count(int[] counts, int r) {
-+            if (r == T_OVERRIDE)
-+                counts[K_KEPT_OVERRIDE]++;
-+            else if (r == T_UNRESOLVED)
-+                counts[K_KEPT_UNRESOLVED]++;
 +        }
 +    }
 +
@@ -1565,7 +1381,6 @@ index 00000000..adead205
 +    private static final class PoolScan {
 +        boolean timeNames;     /* a name the call rewrites look for */
 +        boolean namesTimer;    /* java/util/Timer or TimerTask anywhere (class, descriptor, signature) */
-+        boolean reflectTimer;  /* "java.util.Timer" (dotted) */
 +
 +        static PoolScan scan(byte[] b) {
 +            try {
@@ -1617,8 +1432,6 @@ index 00000000..adead205
 +                timeNames = true;
 +            if (indexOf(b, p, len, "java/util/Timer") >= 0)
 +                namesTimer = true;
-+            if (indexOf(b, p, len, "java.util.Timer") >= 0)
-+                reflectTimer = true;
 +        }
 +    }
 +
@@ -1649,10 +1462,10 @@ index 00000000..adead205
 +}
 diff --git a/src/libbluray/bdj/java/org/videolan/DiscTime.java b/src/libbluray/bdj/java/org/videolan/DiscTime.java
 new file mode 100644
-index 00000000..e1794504
+index 00000000..d64adbd1
 --- /dev/null
 +++ b/src/libbluray/bdj/java/org/videolan/DiscTime.java
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,286 @@
 +/*
 + * This file is part of libbluray
 + *
@@ -1696,7 +1509,7 @@ index 00000000..e1794504
 + * once, as Object.wait does. A notify that coincides with the wall timeout
 + * during a freeze is indistinguishable from the timeout (inherent to
 + * wait(J)); the helper waits again and that notify is lost until the disc
-+ * deadline. Counted in DISCDIAG.
++ * deadline.
 + *
 + * Off (bluray.disctime.off, set by libbluray before Libbluray.init): every
 + * helper is the JDK call it replaces.
@@ -1711,12 +1524,6 @@ index 00000000..e1794504
 +    private static volatile boolean off = Libbluray.discTimeOff();
 +
 +    static void init() {
-+        diagReport("before disc start", true);
-+        synchronized (diagLock) {
-+            for (int i = 0; i < D_COUNT; i++)
-+                diagCounts[i] = 0;
-+            diagDirty = false;
-+        }
 +        off = Libbluray.discTimeOff();
 +    }
 +
@@ -1761,11 +1568,8 @@ index 00000000..e1794504
 +            return;
 +        }
 +
-+        diagCount(D_SLEEP_CALLS);
-+
 +        long deadline = deadlineNs(Libbluray.discTimeNanos(), millis);
 +        long waitMs = millis;
-+        boolean extended = false;
 +
 +        while (true) {
 +            long wall0 = System.nanoTime();
@@ -1780,15 +1584,8 @@ index 00000000..e1794504
 +            }
 +            /* disc time short: frozen during this sleep, or it ran short of
 +             * the wall wait (frozen until a future run instant) */
-+            if (!extended) {
-+                extended = true;
-+                diagCount(D_SLEEP_FROZEN_WAITS);
-+            }
-+            diagCount(D_SLEEP_FROZEN_SLICES);
 +            waitMs = nextWaitMs(remaining, frozenDuring(wall0, wall1, disc0, disc1));
 +        }
-+
-+        diagMaybeReport();
 +    }
 +
 +    /* JDK 8u462 Thread.sleep(JI) prologue */
@@ -1826,7 +1623,6 @@ index 00000000..e1794504
 +         * IllegalMonitorStateException comes from the JDK as before */
 +        long deadline = deadlineNs(Libbluray.discTimeNanos(), timeout);
 +        long waitMs = timeout;
-+        boolean rewaited = false;
 +
 +        while (true) {
 +            long wall0 = System.nanoTime();
@@ -1837,21 +1633,15 @@ index 00000000..e1794504
 +
 +            if (wall1 - wall0 < msToNs(waitMs)) {
 +                /* woken before the wall timeout: notify or spurious wake */
-+                diagCount(D_WAIT_EARLY);
 +                break;
 +            }
 +            long remaining = deadline - disc1;
 +            if (remaining <= 0) {
-+                diagCount(rewaited ? D_WAIT_TIMEOUT_AFTER_FREEZE : D_WAIT_TIMEOUT);
 +                break;
 +            }
 +            /* wall timeout with disc time short: frozen, wait again */
-+            rewaited = true;
-+            diagCount(D_WAIT_REWAITS);
 +            waitMs = nextWaitMs(remaining, frozenDuring(wall0, wall1, disc0, disc1));
 +        }
-+
-+        diagMaybeReport();
 +    }
 +
 +    /* JDK 8u462 Object.wait(JI) prologue */
@@ -1887,14 +1677,11 @@ index 00000000..e1794504
 +            return;
 +        }
 +
-+        diagCount(D_JOIN_CALLS);
-+
 +        /* as Thread.join(J): wait on the thread, which notifies all at its
 +         * exit; loop until it is dead or the disc deadline passed */
 +        synchronized (thread) {
 +            long deadline = deadlineNs(Libbluray.discTimeNanos(), millis);
 +            boolean frozen = false;
-+            boolean extended = false;
 +            while (thread.isAlive()) {
 +                long disc0 = Libbluray.discTimeNanos();
 +                long remaining = deadline - disc0;
@@ -1907,14 +1694,8 @@ index 00000000..e1794504
 +                long disc1 = Libbluray.discTimeNanos();
 +                long wall1 = System.nanoTime();
 +                frozen = frozenDuring(wall0, wall1, disc0, disc1);
-+                if (frozen && !extended) {
-+                    extended = true;
-+                    diagCount(D_JOIN_FROZEN_WAITS);
-+                }
 +            }
 +        }
-+
-+        diagMaybeReport();
 +    }
 +
 +    /* JDK 8u462 Thread.join(JI) prologue */
@@ -1970,84 +1751,13 @@ index 00000000..e1794504
 +    static boolean frozenDuring(long wall0, long wall1, long disc0, long disc1) {
 +        return (wall1 - wall0) - (disc1 - disc0) > FROZEN_TOLERANCE_NS;
 +    }
-+
-+    /*
-+     * DISCDIAG TEMP: counters per kind, logged at most once per 10 s and at
-+     * xlet shutdown. Never counted on the time-source hot paths.
-+     */
-+
-+    static final int D_SLEEP_CALLS               = 0;
-+    static final int D_SLEEP_FROZEN_WAITS        = 1;  /* sleeps that waited past their wall time */
-+    static final int D_SLEEP_FROZEN_SLICES       = 2;  /* extra wall sleeps for those */
-+    static final int D_WAIT_EARLY                = 3;  /* waitOn returned on notify / spurious wake */
-+    static final int D_WAIT_TIMEOUT              = 4;  /* waitOn timed out with disc time running */
-+    static final int D_WAIT_REWAITS              = 5;  /* waitOn wall timeouts that found disc time short */
-+    static final int D_WAIT_TIMEOUT_AFTER_FREEZE = 6;  /* waitOn timeouts reached only after a re-wait */
-+    static final int D_JOIN_CALLS                = 7;
-+    static final int D_JOIN_FROZEN_WAITS         = 8;
-+    static final int D_TIMER_FIRINGS             = 9;  /* DiscTimer task runs */
-+    static final int D_TIMER_FROZEN_RECHECKS     = 10; /* DiscTimer queue waits that found disc time frozen */
-+    private static final int D_COUNT             = 11;
-+
-+    private static final String[] D_NAMES = {
-+        "sleep", "sleep_frozen", "sleep_slices",
-+        "wait_early", "wait_timeout", "wait_rewait", "wait_timeout_after_freeze",
-+        "join", "join_frozen",
-+        "timer_fired", "timer_frozen_recheck",
-+    };
-+
-+    private static final Object diagLock = new Object();
-+    private static final long[] diagCounts = new long[D_COUNT];
-+    private static long diagLastNs = System.nanoTime();
-+    private static boolean diagDirty = false;
-+    private static final long DIAG_PERIOD_NS = 10000000000L;
-+
-+    static void diagCount(int kind) {
-+        synchronized (diagLock) {
-+            diagCounts[kind]++;
-+            diagDirty = true;
-+        }
-+    }
-+
-+    /* call with no lock of ours held */
-+    static void diagMaybeReport() {
-+        diagReport(null, false);
-+    }
-+
-+    /* xlet shutdown / disc start: report now if anything changed */
-+    public static void diagReport(String why) {
-+        diagReport(why, true);
-+    }
-+
-+    private static void diagReport(String why, boolean force) {
-+        String msg;
-+        synchronized (diagLock) {
-+            long now = System.nanoTime();
-+            if (!diagDirty)
-+                return;
-+            if (!force && now - diagLastNs < DIAG_PERIOD_NS)
-+                return;
-+            diagLastNs = now;
-+            diagDirty = false;
-+            StringBuffer sb = new StringBuffer("DISCDIAG TEMP disc time");
-+            if (why != null)
-+                sb.append(" (").append(why).append(")");
-+            sb.append(off ? " off:" : ":");
-+            for (int i = 0; i < D_COUNT; i++)
-+                sb.append(' ').append(D_NAMES[i]).append('=').append(diagCounts[i]);
-+            msg = sb.toString();
-+        }
-+        logger.info(msg);
-+    }
-+
-+    private static final Logger logger = Logger.getLogger(DiscTime.class.getName());
 +}
 diff --git a/src/libbluray/bdj/java/org/videolan/DiscTimer.java b/src/libbluray/bdj/java/org/videolan/DiscTimer.java
 new file mode 100644
-index 00000000..64eb5930
+index 00000000..5b0771c5
 --- /dev/null
 +++ b/src/libbluray/bdj/java/org/videolan/DiscTimer.java
-@@ -0,0 +1,377 @@
+@@ -0,0 +1,371 @@
 +/*
 + * This file is part of libbluray
 + *
@@ -2316,16 +2026,10 @@ index 00000000..64eb5930
 +                                long disc1 = Libbluray.discTimeNanos();
 +                                long wall1 = System.nanoTime();
 +                                frozen = DiscTime.frozenDuring(wall0, wall1, disc0, disc1);
-+                                if (frozen)
-+                                    DiscTime.diagCount(DiscTime.D_TIMER_FROZEN_RECHECKS);
 +                            }
 +                        }
 +                    }
 +                    if (taskFired) {
-+                        if (!wallClock) {
-+                            DiscTime.diagCount(DiscTime.D_TIMER_FIRINGS);
-+                            DiscTime.diagMaybeReport();
-+                        }
 +                        task.run();
 +                    }
 +                } catch (InterruptedException e) {
@@ -2494,7 +2198,7 @@ index 00000000..1293518a
 +    }
 +}
 diff --git a/src/libbluray/bdj/java/org/videolan/Libbluray.java b/src/libbluray/bdj/java/org/videolan/Libbluray.java
-index 8cc212cc..0a058942 100644
+index 8cc212cc..fdd419eb 100644
 --- a/src/libbluray/bdj/java/org/videolan/Libbluray.java
 +++ b/src/libbluray/bdj/java/org/videolan/Libbluray.java
 @@ -235,6 +235,10 @@ public class Libbluray {
@@ -2502,7 +2206,7 @@ index 8cc212cc..0a058942 100644
          initOnce();
  
 +        /* disc time: re-read the off flag (set by libbluray before this
-+         * call on every BD-J start); DISCDIAG counters restart per disc */
++         * call on every BD-J start) */
 +        DiscTime.init();
 +
          /* set up directories */
@@ -2841,20 +2545,10 @@ index fe520a96..ab0ecc15 100644
  
                  GC_TRACE("user timeout expired\n");
 diff --git a/src/util/time.c b/src/util/time.c
-index e0480c50..18f65ed1 100644
+index e0480c50..8f833346 100644
 --- a/src/util/time.c
 +++ b/src/util/time.c
-@@ -23,6 +23,9 @@
- 
- #include "time.h"
- 
-+#include "logging.h"
-+
-+#include <inttypes.h>
- #include <stdint.h>
- 
- #if defined(_WIN32)
-@@ -73,3 +76,340 @@ uint64_t bd_get_scr(void)
+@@ -73,3 +73,297 @@ uint64_t bd_get_scr(void)
  
      return now - t0;
  }
@@ -2879,8 +2573,7 @@ index e0480c50..18f65ed1 100644
 + * running} in a ring of the last DC_SEGMENTS (from_mono = the write's
 + * instant), so disc_time_at(t) for an instant before the latest write is
 + * evaluated against the segment that was in force at t (the latest whose
-+ * from_mono <= t). Instants older than the ring use the oldest segment
-+ * (counted, DISCDIAG).
++ * from_mono <= t). Instants older than the ring use the oldest segment.
 + *
 + * Locking rule: the clock mutex guards a copy of a few words only.
 + * Nothing calls into Java, logs, or takes another lock while holding it
@@ -2943,7 +2636,6 @@ index e0480c50..18f65ed1 100644
 +    int      initialized;
 +    int      running;
 +    int      off;                   /* disctime_off: never freezes */
-+    uint32_t generation;            /* bumped at every write */
 +    int64_t  anchor_mono_ns;        /* CLOCK_MONOTONIC */
 +    int64_t  anchor_disc_ns;
 +    int64_t  disc_ns_at_disc_start;
@@ -2952,7 +2644,6 @@ index e0480c50..18f65ed1 100644
 +    DC_SEGMENT seg[DC_SEGMENTS];    /* ring, seg[seg_head] = the current one */
 +    unsigned   seg_head;
 +    unsigned   seg_count;
-+    uint32_t   older_than_ring;     /* DISCDIAG TEMP: disc_time_at() before the ring */
 +} _dc;
 +
 +/* call with the clock mutex held, after every write of the anchor */
@@ -2985,8 +2676,8 @@ index e0480c50..18f65ed1 100644
 +}
 +
 +/* call with the clock mutex held: the value at an instant, past ones
-+ * against the segment in force then; *older set when before the ring */
-+static int64_t _dc_value_at_locked(int64_t mono_ns, int *older)
++ * against the segment in force then */
++static int64_t _dc_value_at_locked(int64_t mono_ns)
 +{
 +    unsigned i, idx = _dc.seg_head;
 +
@@ -2997,7 +2688,6 @@ index e0480c50..18f65ed1 100644
 +        }
 +    }
 +    /* before the oldest segment: use it */
-+    *older = 1;
 +    return _dc_seg_value(&_dc.seg[idx], mono_ns);
 +}
 +
@@ -3037,12 +2727,9 @@ index e0480c50..18f65ed1 100644
 +    int64_t now  = _mono_ns();
 +    int64_t wall = _wall_ms();
 +    int64_t v, cur_ms, wall_start;
-+    int     was_running, off;
-+    uint32_t gen;
 +
 +    DC_LOCK();
 +    _dc_init_locked(now);
-+    was_running = _dc.running;
 +    v = _dc_value_locked(now);
 +    /* millis never go back across discs, even with the wall clock
 +     * stepped back between them */
@@ -3054,14 +2741,7 @@ index e0480c50..18f65ed1 100644
 +    _dc.disc_ns_at_disc_start = v;
 +    _dc.wall_ms_at_disc_start = wall_start;
 +    _dc_push_locked(now);
-+    gen = ++_dc.generation;
-+    off = _dc.off;
 +    DC_UNLOCK();
-+
-+    /* DISCDIAG TEMP */
-+    BD_DEBUG(DBG_BLURAY | DBG_CRIT,
-+             "DISCDIAG TEMP start: disc=%" PRId64 " ms wall=%" PRId64 " ms millis_start=%" PRId64 " ms was_running=%d off=%d gen=%u\n",
-+             v / 1000000, wall, wall_start, was_running, off, (unsigned)gen);
 +}
 +
 +void disc_clock_set(int running, int64_t at_mono_ns)
@@ -3069,12 +2749,10 @@ index e0480c50..18f65ed1 100644
 +    int64_t now = _mono_ns();
 +    int64_t at  = at_mono_ns > 0 ? at_mono_ns : now;
 +    int64_t v, eff = now;
-+    int     was_running, ignored = 0;
-+    uint32_t gen;
++    int     ignored = 0;
 +
 +    DC_LOCK();
 +    _dc_init_locked(now);
-+    was_running = _dc.running;
 +    v = _dc_value_locked(now);
 +    if (!running && _dc.off) {
 +        ignored = 1;
@@ -3093,22 +2771,12 @@ index e0480c50..18f65ed1 100644
 +    if (!ignored) {
 +        _dc_push_locked(now);
 +    }
-+    gen = ignored ? _dc.generation : ++_dc.generation;
 +    DC_UNLOCK();
-+
-+    /* DISCDIAG TEMP */
-+    BD_DEBUG(DBG_BLURAY | DBG_CRIT,
-+             "DISCDIAG TEMP set: %s at %+" PRId64 " us from now (asked %+" PRId64 "), disc=%" PRId64 " ms was_running=%d%s gen=%u\n",
-+             running ? "RUN" : "FREEZE", (eff - now) / 1000, (at - now) / 1000, v / 1000000, was_running,
-+             ignored ? " IGNORED(off)" : "", (unsigned)gen);
 +}
 +
 +void disc_clock_set_off(int off)
 +{
-+    int changed;
-+
 +    DC_LOCK();
-+    changed = _dc.off != !!off;
 +    _dc.off = !!off;
 +    if (_dc.off && _dc.initialized && !_dc.running) {
 +        /* off never freezes: resume at now */
@@ -3117,14 +2785,8 @@ index e0480c50..18f65ed1 100644
 +        _dc.anchor_mono_ns = now;
 +        _dc.running        = 1;
 +        _dc_push_locked(now);
-+        _dc.generation++;
 +    }
 +    DC_UNLOCK();
-+
-+    if (changed) {
-+        /* DISCDIAG TEMP */
-+        BD_DEBUG(DBG_BLURAY | DBG_CRIT, "DISCDIAG TEMP off=%d\n", !!off);
-+    }
 +}
 +
 +int disc_clock_off(void)
@@ -3141,23 +2803,12 @@ index e0480c50..18f65ed1 100644
 +int64_t disc_time_at(int64_t mono_ns)
 +{
 +    int64_t v;
-+    int     older = 0;
-+    uint32_t n = 0;
 +
 +    DC_LOCK();
 +    _dc_init_locked(_mono_ns());
-+    v = _dc_value_at_locked(mono_ns, &older);
-+    if (older) {
-+        n = ++_dc.older_than_ring;
-+    }
++    v = _dc_value_at_locked(mono_ns);
 +    DC_UNLOCK();
 +
-+    if (older) {
-+        /* DISCDIAG TEMP */
-+        BD_DEBUG(DBG_BLURAY | DBG_CRIT,
-+                 "DISCDIAG TEMP disc_time_at: instant older than the last %d clock writes, oldest segment used (count %u)\n",
-+                 DC_SEGMENTS, (unsigned)n);
-+    }
 +    return v;
 +}
 +
