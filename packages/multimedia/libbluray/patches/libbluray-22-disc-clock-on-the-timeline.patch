@@ -73,10 +73,11 @@ helper is the JDK call it replaces and each source change is today's
 code.
 
 Left on wall time: BDRootWindow's 40 ms flush timer, the xlet stop and
-5 s disposal waits, patch 17's poll timer, pendingSince and 15 s limit,
-and the AWT key/mouse event `when` (java.awt.BDJHelper): JDK 8's
-type-ahead markers compare it against wall-stamped invokeLater events,
-so a disc-stamped key after a freeze would go to the old focus owner.
+5 s disposal waits, and patch 17's poll timer, pendingSince and 15 s
+limit. The AWT key/mouse event `when` (java.awt.BDJHelper) stayed on
+wall time here and is disc time since patch 57: JDK 8's type-ahead
+markers compare it against wall-stamped events, so a key pressed while
+a focus change is pending may go to the old focus owner.
 
 3. The disc class patcher and one define path.
 

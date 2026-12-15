@@ -19,11 +19,26 @@ start takes its start time there). PSR_TIME and the seek event carry the
 target's time rather than the rewound packet's, which at a clip start
 has none.
 
+Was patch 21, title position at a clip switch from the clip layout:
+
+The reader's normal clip switch kept counting the title position from
+the bytes read. A non-seamless playitem entry into a clip with a Dolby
+Vision enhancement layer starts the read up to 4096 packets before the
+clip's start (patch 04's EL recovery), so from then on the title
+position ran ahead of the clip layout (title_pkt) by those packets
+until the title ended: bd_tell(), bd_tell_time() and the chapter
+lookup, and any seamless seam later in the playlist. Seamless clips
+start at packet 0 and read no extra packets.
+
+At a clip switch, the reader's and the seamless angle change's, set the
+title position from the clip layout less the packets read before the
+clip's start, as patch 20 does after a seek; time and chapter present
+the clip's start while those packets are read.
 ---
 diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
 --- a/src/libbluray/bluray.c
 +++ b/src/libbluray/bluray.c
-@@ -124,6 +124,7 @@
+@@ -124,6 +124,7 @@ struct bluray {
      NAV_TITLE      *title;
      uint32_t       title_idx;
      uint64_t       s_pos;
@@ -31,7 +46,7 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
  
      /* streams */
      BD_STREAM      st0;       /* main path */
-@@ -2054,6 +2055,13 @@
+@@ -2054,6 +2055,13 @@ static void _playmark_reached(BLURAY *bd)
   * seeking and current position
   */
  
@@ -45,7 +60,7 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
  static int64_t _seek_internal(BLURAY *bd,
                             const NAV_CLIP *clip, uint32_t title_pkt, uint32_t clip_pkt)
  {
-@@ -2066,8 +2074,19 @@
+@@ -2066,8 +2074,19 @@ static int64_t _seek_internal(BLURAY *bd,
          /* update title position */
          bd->s_pos = (uint64_t)title_pkt * 192;
  
@@ -67,7 +82,7 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
  
          /* emit notification events */
          if (media_time >= clip->in_time) {
-@@ -2087,7 +2106,25 @@
+@@ -2087,7 +2106,25 @@ static int64_t _seek_internal(BLURAY *bd,
          }
  
          BD_DEBUG(DBG_BLURAY, "Seek to %" PRIu64 "\n", bd->s_pos);
@@ -84,7 +99,7 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
 +        {
 +            const uint32_t read_pkt = SPN(bd->st0.clip_pos);
 +            uint32_t back = clip_pkt > read_pkt ? clip_pkt - read_pkt : 0;
-+            /* below the title's start only, as patch 21 at a clip switch */
++            /* below the title's start only, as at a clip switch */
 +            if (back > title_pkt)
 +                back = title_pkt;
 +            bd->s_pos_seek = back ? bd->s_pos : 0;
@@ -94,7 +109,7 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
      }
  
      return result;
-@@ -2172,7 +2209,7 @@
+@@ -2172,7 +2209,7 @@ uint64_t bd_tell_time(BLURAY *bd)
      bd_mutex_lock(&bd->mutex);
  
      if (bd->title) {
@@ -103,7 +118,7 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
          if (clip) {
              out_time += clip->title_time;
          }
-@@ -2250,7 +2287,7 @@
+@@ -2250,7 +2287,7 @@ uint32_t bd_get_current_chapter(BLURAY *bd)
      bd_mutex_lock(&bd->mutex);
  
      if (bd->title) {
@@ -112,15 +127,46 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
      }
  
      bd_mutex_unlock(&bd->mutex);
-@@ -2421,6 +2458,7 @@
+@@ -2399,6 +2436,21 @@ static int64_t _clip_seek_time(BLURAY *bd, uint32_t tick)
+     return bd->s_pos;
+ }
+ 
++/* The title position at the start of the clip the reader just opened: the
++ * clip layout, less a DV EL recovery rewind (a non-seamless entry), whose
++ * packets come before the clip's start and sit below it. Time and chapter
++ * present the clip's start while they are read. */
++static void _s_pos_at_clip_start(BLURAY *bd, BD_STREAM *st)
++{
++    const uint32_t read_pkt = SPN(st->clip_pos);
++    uint32_t back = st->clip->start_pkt > read_pkt ? st->clip->start_pkt - read_pkt : 0;
++    if (back > st->clip->title_pkt) {
++        back = st->clip->title_pkt;
++    }
++    bd->s_pos = ((uint64_t)st->clip->title_pkt - back) * 192;
++    bd->s_pos_seek = back ? (uint64_t)st->clip->title_pkt * 192 : 0;
++}
++
+ static int _bd_read(BLURAY *bd, unsigned char *buf, int len)
+ {
+     BD_STREAM *st = &bd->st0;
+@@ -2420,7 +2472,7 @@ static int _bd_read(BLURAY *bd, unsigned char *buf, int len)
+                             return -1;
                          }
                          bd->bdj_pt_reader_clip = 0;
-                         bd->s_pos = (uint64_t)st->clip->title_pkt * 192L;
-+                        bd->s_pos_seek = 0;
+-                        bd->s_pos = (uint64_t)st->clip->title_pkt * 192L;
++                        _s_pos_at_clip_start(bd, st);
                      } else {
                          _change_angle(bd);
                          _clip_seek_time(bd, bd->angle_change_time);
-@@ -2897,6 +2935,7 @@
+@@ -2471,6 +2523,7 @@ static int _bd_read(BLURAY *bd, unsigned char *buf, int len)
+                         return -1;
+                     }
+                     bd->bdj_pt_reader_clip = 0;
++                    _s_pos_at_clip_start(bd, st);
+ 
+                     if (st->clip->connection == CONNECT_NON_SEAMLESS) {
+                         /* application layer demuxer buffers must be reset here */
+@@ -2897,6 +2950,7 @@ static int _open_playlist(BLURAY *bd, unsigned playlist, unsigned angle)
  
      bd->seamless_angle_change = 0;
      bd->s_pos = 0;

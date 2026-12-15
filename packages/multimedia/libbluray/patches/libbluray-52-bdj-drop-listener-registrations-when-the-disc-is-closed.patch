@@ -1,4 +1,3 @@
-From 13a8dfe36940796d6a3c258c626ea78509e28203 Mon Sep 17 00:00:00 2001
 From: SamuriHL <samurihl@msn.com>
 Date: Mon, 7 Dec 2026 20:44:21 -0500
 Subject: [PATCH] bdj: drop listener registrations when the disc is closed
@@ -14,13 +13,45 @@ background plane).
 
 Keep every listener list in a weak set and clear them all at
 shutdown, after the Xlets are terminated.
----
- .../bdj/java/org/videolan/BDJListeners.java   | 22 +++++++++++++++++++
- .../bdj/java/org/videolan/Libbluray.java      |  1 +
- 2 files changed, 23 insertions(+)
 
+Was patch 53, drop user preference listeners when the disc is closed:
+
+The UserPreferenceManager is created once and kept for the life of
+the JVM. A disc Xlet that adds a UserPreferenceChangeListener and
+never removes it keeps that listener after the disc is closed, and
+through it the Xlet, its class loader and everything the disc made,
+the same leak the listener lists of DiscManager and the AppsDatabase
+had. Clear the listeners at shutdown, after the Xlets are terminated.
+A call from an Xlet does nothing.
+---
+diff --git a/src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java b/src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java
+--- a/src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java
++++ b/src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java
+@@ -38,6 +38,23 @@ public class UserPreferenceManager {
+         }
+     }
+ 
++    /* called only from Libbluray.shutdown(), after all Xlets are terminated: the manager lives
++     * for the whole JVM, so a listener a disc never removed would keep that disc's Xlet */
++    public static void shutdown() {
++        if (org.videolan.BDJXletContext.getCurrentContext() != null) {
++            return;
++        }
++        UserPreferenceManager m;
++        synchronized (instanceLock) {
++            m = instance;
++        }
++        if (m != null) {
++            synchronized (m.listeners) {
++                m.listeners.clear();
++            }
++        }
++    }
++
+     public void read(Preference p) {
+         SecurityManager sm = System.getSecurityManager();
+         if (sm != null) {
 diff --git a/src/libbluray/bdj/java/org/videolan/BDJListeners.java b/src/libbluray/bdj/java/org/videolan/BDJListeners.java
-index fba6341..1fba0ab 100644
 --- a/src/libbluray/bdj/java/org/videolan/BDJListeners.java
 +++ b/src/libbluray/bdj/java/org/videolan/BDJListeners.java
 @@ -18,9 +18,12 @@
@@ -63,17 +94,14 @@ index fba6341..1fba0ab 100644
          if (listener != null) {
              BDJXletContext ctx = BDJXletContext.getCurrentContext();
 diff --git a/src/libbluray/bdj/java/org/videolan/Libbluray.java b/src/libbluray/bdj/java/org/videolan/Libbluray.java
-index 0a05894..e54ebbf 100644
 --- a/src/libbluray/bdj/java/org/videolan/Libbluray.java
 +++ b/src/libbluray/bdj/java/org/videolan/Libbluray.java
-@@ -444,6 +444,7 @@ public class Libbluray {
+@@ -444,6 +444,8 @@ public class Libbluray {
              IxcRegistry.shutdown();
              EventManager.shutdown();
              Status.shutdown();
 +            BDJListeners.shutdown();
++            org.dvb.user.UserPreferenceManager.shutdown();
              ServiceContextFactoryImpl.shutdown();
              FontFactory.unloadDiscFonts();
          } catch (Throwable e) {
--- 
-2.43.0
-

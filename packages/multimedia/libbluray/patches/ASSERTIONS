@@ -188,7 +188,7 @@ src/libbluray/bluray.c:nav_clip_packet_search(clip, clip_pkt, &found_pkt, &clip_
 src/libbluray/bluray.c:bd->s_pos_seek = back ? bd->s_pos : 0;:1
 src/libbluray/bluray.c:SPN(_s_pos_presented(bd)):2
 src/libbluray/bluray.c:if (back > title_pkt):1
-# 21 clip switch: title position from the clip layout (EL recovery rewind at a non-seamless entry)
+# 20 (was 21) clip switch: title position from the clip layout (EL recovery rewind at a non-seamless entry)
 src/libbluray/bluray.c:static void _s_pos_at_clip_start(BLURAY *bd, BD_STREAM *st):1
 src/libbluray/bluray.c:_s_pos_at_clip_start(bd, st);:2
 src/libbluray/bluray.c:bd->s_pos_seek = back ? (uint64_t)st->clip->title_pkt * 192 : 0;:1
@@ -225,12 +225,12 @@ src/libbluray/decoders/graphics_controller.c:/* the clear reaches the display ev
 # 49 (21, Java): best score kept when choosing a screen configuration
 src/libbluray/bdj/java/org/havi/ui/HBackgroundDevice.java:int s = hbcta[j].match(hbcArray[i]);:1
 src/libbluray/bdj/java/org/havi/ui/HGraphicsDevice.java:isCurrentSize(hgcArray:2
-# 50 (22, Java): preferred properties count in the match score
+# 49 (was 50; 22, Java): preferred properties count in the match score
 src/libbluray/bdj/java/org/havi/ui/HScreenConfigTemplate.java:return supported ? 0 : 1;:1
 # 52 (Java): listener registrations dropped when the disc is closed
 src/libbluray/bdj/java/org/videolan/BDJListeners.java:private static final Map allLists = Collections.synchronizedMap(new WeakHashMap());:1
 src/libbluray/bdj/java/org/videolan/Libbluray.java:BDJListeners.shutdown();:1
-# 53 (Java): user preference listeners dropped when the disc is closed
+# 52 (was 53, Java): user preference listeners dropped when the disc is closed
 src/libbluray/bdj/java/org/dvb/user/UserPreferenceManager.java:if (org.videolan.BDJXletContext.getCurrentContext() != null) {:1
 src/libbluray/bdj/java/org/videolan/Libbluray.java:org.dvb.user.UserPreferenceManager.shutdown();:1
 # 54 (Java): a deferred start ends at its release, not at a timer
@@ -245,3 +245,11 @@ src/libbluray/bluray.c:_bdj_pt_release(bd, bd->bdj_pt_seq, 0);:1
 src/libbluray/decoders/graphics_controller.c:* (libbluray-15): it is shown at once */:1
 # 57 (Java): AWT key and mouse events stamped in disc time
 src/libbluray/bdj/java/java/awt/BDJHelper.java:long when = org.videolan.DiscTime.currentTimeMillis();:2
+# 58 (with 59): marks on a seek's landing packet cut at the time the seek asked for
+src/libbluray/bluray.c:static void _find_next_playmark(BLURAY *bd, uint32_t at_time):1
+src/libbluray/bluray.c:mark->title_time >= at_time:1
+src/libbluray/bluray.c:_find_next_playmark(bd, at_time == SEEK_AT_LANDING ? media_time : at_time);:1
+src/libbluray/bluray.c:SEEK_AT_LANDING);:4
+src/libbluray/bluray.c:bd->title->mark_list.mark[mark].title_time);:1
+src/libbluray/bluray.c:bd->title->chap_list.mark[chapter].title_time);:1
+src/libbluray/bluray.c:_seek_internal(bd, clip, out_pkt, clip_pkt, clip->title_time);:1

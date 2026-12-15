@@ -10,20 +10,28 @@ whose two marks share its first packet, and its menu is drawn on those
 marks, so after the top menu was called from the feature the menu never
 came back. A mark on the start packet is now ahead unless it is timed
 before the start.
----
- src/libbluray/bluray.c | 16 +++++++++++-----
- 1 file changed, 11 insertions(+), 5 deletions(-)
 
+Was patch 59, a seek reaches the marks from the time it asked for:
+
+Patch 58 cut the marks on a seek's landing packet at that packet's
+access point time. Marks a fraction of a second apart share one packet,
+so a seek to the second of them reported the first one too:
+bd_seek_mark(3) on Avatar's menu loop gave PLAYMARK 2 then 3, and so did
+a chapter seek to chapter 3 (found by pannal's review of the port,
+pannal/CoreELEC#168). A mark or chapter seek now cuts at that mark's
+time, a playitem seek at the playitem's start. Time, byte and packet
+seeks play on from the access point and keep its time.
+---
 diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
 --- a/src/libbluray/bluray.c
 +++ b/src/libbluray/bluray.c
-@@ -2038,15 +2038,21 @@
+@@ -2038,15 +2038,21 @@ void bd_close(BLURAY *bd)
   * PlayMark tracking
   */
  
 -static void _find_next_playmark(BLURAY *bd)
-+/* The next mark playback reaches from the title position, which it starts
-+ * at title time at_time. A mark on the start packet is ahead unless it is
++/* The next mark playback reaches from the title position, started for
++ * title time at_time. A mark on the start packet is ahead unless it is
 + * timed before at_time: the entry map gives marks a fraction of a second
 + * apart one packet, and a start at the first of them (BD-J starting a menu
 + * loop at a playitem) would otherwise never reach any of them. */
@@ -42,16 +50,99 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
              bd->next_mark = ii;
              bd->next_mark_pos = pos;
              break;
-@@ -2127,7 +2133,7 @@
+@@ -2091,8 +2097,16 @@ static uint64_t _s_pos_presented(BLURAY *bd)
+     return bd->s_pos < bd->s_pos_seek ? bd->s_pos_seek : bd->s_pos;
+ }
+ 
++/* at_time: the cut-off for marks on the packet a seek lands on. A seek to a
++ * mark or chapter gives that mark's time: an earlier mark sharing its packet
++ * is not reached. SEEK_AT_LANDING: the packet's own time, for seeks that play
++ * on from the access point (time, byte and packet seeks), which do pass a
++ * mark between it and the time asked for. */
++#define SEEK_AT_LANDING UINT32_MAX
++
+ static int64_t _seek_internal(BLURAY *bd,
+-                           const NAV_CLIP *clip, uint32_t title_pkt, uint32_t clip_pkt)
++                           const NAV_CLIP *clip, uint32_t title_pkt, uint32_t clip_pkt,
++                           uint32_t at_time)
+ {
+     int64_t result;
+ 
+@@ -2127,7 +2141,7 @@ static int64_t _seek_internal(BLURAY *bd,
          _bdj_event(bd, BDJ_EVENT_SEEK, media_time);
  
          /* playmark tracking */
 -        _find_next_playmark(bd);
-+        _find_next_playmark(bd, media_time);
++        _find_next_playmark(bd, at_time == SEEK_AT_LANDING ? media_time : at_time);
          /* the chapter the seek lands in is the seek's, as its time and
           * playitem (released by the SEEK above): not held to the picture */
          if (_bdj_pt_active(bd) && bd->bdj_pt_count > 0) {
-@@ -3030,7 +3036,7 @@
+@@ -2211,7 +2225,7 @@ static int64_t _seek_time(BLURAY *bd, uint64_t tick, uint8_t is_uo_mask_checked)
+         // Find the closest access unit to the requested position
+         clip = nav_time_search(bd->title, (uint32_t)tick, &clip_pkt, &out_pkt);
+ 
+-        _seek_internal(bd, clip, out_pkt, clip_pkt);
++        _seek_internal(bd, clip, out_pkt, clip_pkt, SEEK_AT_LANDING);
+ 
+     } else {
+         BD_DEBUG(DBG_BLURAY | DBG_CRIT, "bd_seek_time(%" PRIu64 ") failed\n", tick);
+@@ -2284,7 +2298,8 @@ int64_t bd_seek_chapter(BLURAY *bd, unsigned chapter)
+             // Find the closest access unit to the requested position
+             clip = nav_chapter_search(bd->title, chapter, &clip_pkt, &out_pkt);
+ 
+-            _seek_internal(bd, clip, out_pkt, clip_pkt);
++            _seek_internal(bd, clip, out_pkt, clip_pkt,
++                           bd->title->chap_list.mark[chapter].title_time);
+             ret_pos = bd->s_pos; // Update
+         }
+     } else {
+@@ -2347,7 +2362,7 @@ int64_t bd_seek_playitem(BLURAY *bd, unsigned clip_ref)
+       clip_pkt = clip->start_pkt;
+       out_pkt  = clip->title_pkt;
+ 
+-      _seek_internal(bd, clip, out_pkt, clip_pkt);
++      _seek_internal(bd, clip, out_pkt, clip_pkt, clip->title_time);
+ 
+     } else {
+         BD_DEBUG(DBG_BLURAY | DBG_CRIT, "bd_seek_playitem(%u) failed\n", clip_ref);
+@@ -2373,7 +2388,8 @@ int64_t bd_seek_mark(BLURAY *bd, unsigned mark)
+         // Find the closest access unit to the requested position
+         clip = nav_mark_search(bd->title, mark, &clip_pkt, &out_pkt);
+ 
+-        _seek_internal(bd, clip, out_pkt, clip_pkt);
++        _seek_internal(bd, clip, out_pkt, clip_pkt,
++                       bd->title->mark_list.mark[mark].title_time);
+ 
+     } else {
+         BD_DEBUG(DBG_BLURAY | DBG_CRIT, "bd_seek_mark(%u) failed\n", mark);
+@@ -2401,7 +2417,7 @@ int64_t bd_seek(BLURAY *bd, uint64_t pos)
+         // Find the closest access unit to the requested position
+         clip = nav_packet_search(bd->title, pkt, &clip_pkt, &out_pkt, &out_time);
+ 
+-        _seek_internal(bd, clip, out_pkt, clip_pkt);
++        _seek_internal(bd, clip, out_pkt, clip_pkt, SEEK_AT_LANDING);
+     }
+ 
+     bd_mutex_unlock(&bd->mutex);
+@@ -2432,7 +2448,7 @@ int64_t bd_seek_packet(BLURAY *bd, uint64_t pos)
+         }
+ 
+         bd->seek_exact = 1;
+-        _seek_internal(bd, clip, out_pkt, clip_pkt);
++        _seek_internal(bd, clip, out_pkt, clip_pkt, SEEK_AT_LANDING);
+         bd->seek_exact = 0;
+     }
+ 
+@@ -2499,7 +2515,7 @@ static int64_t _clip_seek_time(BLURAY *bd, uint32_t tick)
+     // Find the closest access unit to the requested position
+     nav_clip_time_search(bd->st0.clip, tick, &clip_pkt, &out_pkt);
+ 
+-    _seek_internal(bd, bd->st0.clip, out_pkt, clip_pkt);
++    _seek_internal(bd, bd->st0.clip, out_pkt, clip_pkt, SEEK_AT_LANDING);
+ 
+     return bd->s_pos;
+ }
+@@ -3030,7 +3046,7 @@ static int _open_playlist(BLURAY *bd, unsigned playlist, unsigned angle)
      if (_open_m2ts(bd, &bd->st0)) {
          BD_DEBUG(DBG_BLURAY, "Title %s selected\n", f_name);
  
@@ -60,5 +151,3 @@ diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
  
          _preload_subpaths(bd);
  
--- 
-2.43.0
