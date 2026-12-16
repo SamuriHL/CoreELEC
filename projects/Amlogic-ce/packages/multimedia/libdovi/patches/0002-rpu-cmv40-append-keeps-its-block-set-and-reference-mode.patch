@@ -1,0 +1,232 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Tue, 15 Dec 2026 18:00:00 -0500
+Subject: [PATCH] rpu: CMv4.0 append keeps its block set and reference mode
+
+A user saw flicker at a fade to black with Dolby Vision sent in the
+film's own format and CMv4.0 appended to a CMv2.9 title. Compared with
+authored CMv4.0 (Dolby test material, a NASA title), the append differed
+in two ways. Its L11 was Cinema without reference mode, which leaves the
+TV free to apply its own processing; authored masters carry reference
+mode. And it carried L8 only on frames with L2 trims, so around black,
+where titles often have none, the L8 set came and went; authored CMv4.0
+carries the same targets on every frame.
+
+L11 is now Cinema in reference mode. dovi_rpu_add_cmv40_metadata_with_
+l8_targets takes a per-title target mask: every target an earlier frame
+had keeps an L8, neutral where the frame has no trims for it (at most
+five, as before).
+---
+--- a/dolby_vision/src/capi.rs	2026-12-15 21:04:23.397546344 -0500
++++ b/dolby_vision/src/capi.rs	2026-12-15 21:04:23.415145417 -0500
+@@ -513,6 +513,40 @@
+ }
+ 
+ /// # Safety
++/// The struct pointers must be valid.
++///
++/// As `dovi_rpu_add_cmv40_metadata_with_l8_trims`, for one title's frames in
++/// order: `targets` (bit n = preset target display index n, 0 at the title's
++/// start) keeps an L8 for every target an earlier frame had (neutral when this
++/// frame has no trims for it), and gains this frame's targets.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn dovi_rpu_add_cmv40_metadata_with_l8_targets(
++    ptr: *mut RpuOpaque,
++    targets: *mut u64,
++) -> i32 {
++    if ptr.is_null() || targets.is_null() {
++        return -1;
++    }
++
++    let opaque = unsafe { &mut *ptr };
++    let targets = unsafe { &mut *targets };
++
++    if let Some(rpu) = &mut opaque.rpu {
++        match rpu.add_cmv40_safe_metadata_with_l8_targets(targets) {
++            Ok(ret) => ret as i32,
++            Err(e) => {
++                opaque.error =
++                    CString::new(format!("Failed setting CMv4.0 metadata with L8 trims: {e}"))
++                        .ok();
++                -1
++            }
++        }
++    } else {
++        -1
++    }
++}
++
++/// # Safety
+ /// The struct pointer must be valid.
+ ///
+ /// Removes the CMv4.0 extension metadata from the RPU, leaving a CMv2.9-only RPU.
+--- a/dolby_vision/src/rpu/dovi_rpu.rs	2026-12-15 21:04:23.401097540 -0500
++++ b/dolby_vision/src/rpu/dovi_rpu.rs	2026-12-15 21:05:03.712486233 -0500
+@@ -23,7 +23,7 @@
+     av1_validated_trimmed_data, convert_av1_rpu_payload_to_regular,
+     convert_regular_rpu_to_av1_payload,
+ };
+-use crate::rpu::extension_metadata::{CmV40DmData, DmData};
++use crate::rpu::extension_metadata::{CmV40DmData, DmData, WithExtMetadataBlocks};
+ use crate::utils::{
+     add_start_code_emulation_prevention_3_byte, clear_start_code_emulation_prevention_3_byte,
+ };
+@@ -609,6 +609,14 @@
+     /// - `Ok(1)` if metadata was added with no L2 trims to carry over
+     /// - `Ok(2)` if metadata was added with L8 blocks synthesised from L2
+     pub fn add_cmv40_safe_metadata_with_l8_trims(&mut self) -> Result<u8> {
++        let mut targets = 0;
++        self.add_cmv40_safe_metadata_with_l8_targets(&mut targets)
++    }
++
++    /// As [`Self::add_cmv40_safe_metadata_with_l8_trims`], keeping L8 for the
++    /// preset targets set in `targets` (bit n = target display index n) and
++    /// adding the targets this RPU's L2 trims map to.
++    pub fn add_cmv40_safe_metadata_with_l8_targets(&mut self, targets: &mut u64) -> Result<u8> {
+         let Some(vdr_dm_data) = self.vdr_dm_data.as_mut() else {
+             return Ok(0);
+         };
+@@ -625,12 +633,18 @@
+             })
+             .collect();
+ 
++        let keep: Vec<u8> = (0..64u8).filter(|i| *targets >> i & 1 == 1).collect();
++        let dm_data = CmV40DmData::default_safe_with_l8_from_l2(&l2_blocks, &keep);
++        for block in WithExtMetadataBlocks::blocks_ref(&dm_data) {
++            if let ExtMetadataBlock::Level8(l8) = block
++                && l8.target_display_index < 64
++            {
++                *targets |= 1 << l8.target_display_index;
++            }
++        }
++
+         self.modified = true;
+-        let _ = vdr_dm_data
+-            .cmv40_metadata
+-            .insert(DmData::V40(CmV40DmData::default_safe_with_l8_from_l2(
+-                &l2_blocks,
+-            )));
++        let _ = vdr_dm_data.cmv40_metadata.insert(DmData::V40(dm_data));
+ 
+         Ok(if l2_blocks.is_empty() { 1 } else { 2 })
+     }
+--- a/dolby_vision/src/rpu/extension_metadata/cmv40.rs	2026-12-15 21:04:23.404879608 -0500
++++ b/dolby_vision/src/rpu/extension_metadata/cmv40.rs	2026-12-15 21:05:16.503243480 -0500
+@@ -202,7 +202,15 @@
+     /// Each L2 target maps to the nearest preset target display; when two L2
+     /// blocks land on the same preset, the closer one (in PQ space) wins. At
+     /// most 5 L8 blocks are created, as the spec allows.
+-    pub fn default_safe_with_l8_from_l2(l2_blocks: &[ExtMetadataBlockLevel2]) -> Self {
++    ///
++    /// `keep_targets` are preset target displays the title already carried
++    /// L8 for: each one missing from `l2_blocks` gets a neutral L8, so the
++    /// block set stays the same from frame to frame as in authored CMv4.0.
++    /// L11 is Cinema in reference mode, as authored CMv4.0 masters carry.
++    pub fn default_safe_with_l8_from_l2(
++        l2_blocks: &[ExtMetadataBlockLevel2],
++        keep_targets: &[u8],
++    ) -> Self {
+         use crate::utils::nits_to_pq_12_bit;
+ 
+         // (target_display_index, PQ distance, block), nearest target wins
+@@ -224,8 +232,24 @@
+             }
+         }
+ 
++        for &target in keep_targets {
++            if !chosen.iter().any(|(index, ..)| *index == target) {
++                let l8 = ExtMetadataBlockLevel8 {
++                    target_display_index: target,
++                    ..Default::default()
++                };
++                chosen.push((target, u32::MAX, l8));
++            }
++        }
++
+         let mut dm_data = Self::default_safe();
+ 
++        for block in dm_data.blocks_mut().iter_mut() {
++            if let ExtMetadataBlock::Level11(_) = block {
++                *block = ExtMetadataBlock::Level11(ExtMetadataBlockLevel11::default_reference_cinema());
++            }
++        }
++
+         for (_, _, l8) in chosen.iter().take(5) {
+             dm_data.replace_level8_block(l8);
+         }
+@@ -304,7 +328,7 @@
+ 
+     #[test]
+     fn default_safe_with_l8_no_l2_matches_default_safe() {
+-        let dm_data = CmV40DmData::default_safe_with_l8_from_l2(&[]);
++        let dm_data = CmV40DmData::default_safe_with_l8_from_l2(&[], &[]);
+         assert_eq!(dm_data.num_ext_blocks(), 4);
+         assert!(dm_data.blocks_ref().iter().all(|b| b.level() != 8));
+         dm_data.validate().unwrap();
+@@ -320,7 +344,7 @@
+             })
+             .collect();
+ 
+-        let dm_data = CmV40DmData::default_safe_with_l8_from_l2(&l2_blocks);
++        let dm_data = CmV40DmData::default_safe_with_l8_from_l2(&l2_blocks, &[]);
+         dm_data.validate().unwrap();
+         assert_eq!(dm_data.num_ext_blocks(), 7);
+ 
+@@ -352,7 +376,7 @@
+         for order in [[&exact, &near], [&near, &exact]] {
+             let l2_blocks: Vec<ExtMetadataBlockLevel2> =
+                 order.iter().map(|b| (*b).clone()).collect();
+-            let dm_data = CmV40DmData::default_safe_with_l8_from_l2(&l2_blocks);
++            let dm_data = CmV40DmData::default_safe_with_l8_from_l2(&l2_blocks, &[]);
+ 
+             let l8_blocks: Vec<&ExtMetadataBlockLevel8> = dm_data
+                 .blocks_ref()
+@@ -367,4 +391,49 @@
+             assert_eq!(l8_blocks[0].trim_offset, 3000);
+         }
+     }
++
++    #[test]
++    fn default_safe_with_l8_l11_is_reference_cinema() {
++        let dm_data = CmV40DmData::default_safe_with_l8_from_l2(&[], &[]);
++        let l11 = dm_data.blocks_ref().iter().find_map(|b| match b {
++            ExtMetadataBlock::Level11(l11) => Some(l11),
++            _ => None,
++        });
++        let l11 = l11.unwrap();
++        assert_eq!((l11.content_type, l11.whitepoint, l11.reference_mode_flag), (1, 0, true));
++    }
++
++    #[test]
++    fn default_safe_with_l8_keeps_earlier_targets_neutral() {
++        let l2 = ExtMetadataBlockLevel2 {
++            target_max_pq: nits_to_pq_12_bit(600u16),
++            trim_offset: 3000,
++            ..Default::default()
++        };
++        let dm_data = CmV40DmData::default_safe_with_l8_from_l2(&[l2], &[1, 27]);
++        dm_data.validate().unwrap();
++
++        let l8_blocks: Vec<&ExtMetadataBlockLevel8> = dm_data
++            .blocks_ref()
++            .iter()
++            .filter_map(|b| match b {
++                ExtMetadataBlock::Level8(l8) => Some(l8),
++                _ => None,
++            })
++            .collect();
++        assert_eq!(l8_blocks.len(), 2);
++        let by_target = |t: u8| *l8_blocks.iter().find(|l8| l8.target_display_index == t).unwrap();
++        // the frame's own trims, and a neutral L8 for the kept target
++        assert_eq!(by_target(27).trim_offset, 3000);
++        assert_eq!(by_target(1).trim_offset, 2048);
++        assert_eq!(by_target(1).trim_slope, 2048);
++        assert_eq!(by_target(1).trim_saturation_gain, 2048);
++    }
++
++    #[test]
++    fn default_safe_with_l8_no_l2_keeps_targets() {
++        let dm_data = CmV40DmData::default_safe_with_l8_from_l2(&[], &[1, 27, 48]);
++        dm_data.validate().unwrap();
++        assert_eq!(dm_data.num_ext_blocks(), 7);
++    }
+ }
