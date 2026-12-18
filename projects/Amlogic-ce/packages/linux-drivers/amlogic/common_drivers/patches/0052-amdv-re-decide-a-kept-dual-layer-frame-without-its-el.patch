@@ -1,0 +1,126 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Thu, 17 Dec 2026 20:00:00 -0500
+Subject: [PATCH] amdv: re-decide a kept dual-layer frame without its EL
+
+A seek in a profile-7 FEL film goes black for most of a second (835 and
+876 ms measured on G12B); single-layer DV and HDR10 hold the picture.
+
+The seek's unreg keeps only the base layer and switches the EL layer off
+(VID: VD1 off), but the DV driver re-decides only on events, and a kept
+frame raises none: core1a goes on compositing an enhancement layer with
+no source, el_flag 1, until the next decoder's first picture. Patch 0012
+covers a new picture without its EL, not a kept one.
+
+Once the next decoder's DV instance is mapped, the kept frame's metadata
+is no longer found, and one forced re-decision (force_toggle_once)
+composites it as its base layer alone, HDR10, under the same DV output:
+no output mode or HDMI change, and the first new picture is DV again.
+Forced at the keep itself, the old metadata is still found and el_flag
+stays 1, so it waits for the map.
+
+xbmc_dv_keep_el_fix: on for G12B and S6 at probe, off elsewhere.
+---
+--- a/drivers/media/enhancement/amdolby_vision/amdv.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv.c
+@@ -324,6 +324,10 @@
+ module_param(xbmc_dv_offset_fix, bool, 0664);
+ MODULE_PARM_DESC(xbmc_dv_offset_fix, "Correct the fixed code offset of display-led DV");
+ static int xbmc_dv_fix_tier;
++/* set at probe: on for G12B and S6, where it was tested */
++static bool xbmc_dv_keep_el_fix;
++module_param(xbmc_dv_keep_el_fix, bool, 0664);
++MODULE_PARM_DESC(xbmc_dv_keep_el_fix, "Re-decide a kept dual-layer frame without its EL");
+ module_param(xbmc_dv_fix_tier, int, 0444);
+ MODULE_PARM_DESC(xbmc_dv_fix_tier, "Where the DV fixes act: 0 nowhere, 1 when turned on, 2 tested, on");
+ 
+@@ -14836,6 +14840,22 @@
+ }
+ EXPORT_SYMBOL(amdv_set_toggle_flag);
+ 
++/* A seek keeps only the base layer of a dual-layer frame and switches the EL
++ * layer off, but nothing re-decides the kept frame: core1a goes on composing
++ * an EL that has no source, which is black until the next picture. Called once
++ * the next decoder's instance is mapped, when the kept frame's metadata is no
++ * longer found, so the re-decision composites the base layer alone.
++ */
++void amdv_redecide_kept_frame(void)
++{
++	if (!READ_ONCE(xbmc_dv_keep_el_fix))
++		return;
++	force_toggle_once = true;
++	if (debug_dolby & 1)
++		pr_dv_dbg("re-decide the kept frame without its EL\n");
++}
++EXPORT_SYMBOL(amdv_redecide_kept_frame);
++
+ bool is_dv_control_backlight(void)
+ {
+ 	return dv_control_backlight_status;
+@@ -19010,6 +19030,9 @@
+ 	xbmc_dv_fix_tier = dv_fix_tier();
+ 	if (xbmc_dv_fix_tier != 2)
+ 		xbmc_dv_offset_fix = false;
++	xbmc_dv_keep_el_fix = !is_aml_tvmode() &&
++		((is_aml_g12() && is_meson_g12b_cpu()) ||
++		 (is_aml_s6() && is_meson_s6_cpu()));
+ 	pr_info("amdv: DV fix tier %d\n", xbmc_dv_fix_tier);
+ 	amdv_init_receiver(pdev);
+ 	amdv_create_inst();
+--- a/drivers/media/video_sink/video.c
++++ b/drivers/media/video_sink/video.c
+@@ -308,6 +308,8 @@
+ #ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
+ /*dv instance id, used for tunnel mode*/
+ static int dv_inst = -1;
++/* the last unreg kept a base layer whose EL it switched off */
++static bool dv_kept_without_el;
+ int dv_inst_pip;
+ #endif
+ 
+@@ -1040,6 +1042,7 @@
+ 	bool layer3_used = false;
+ 
+ 	struct vframe_s *el_vf = NULL;
++	bool el_dropped = false;
+ 	int keeped = 0, ret = 0;
+ #ifdef CONFIG_AMLOGIC_MEDIA_VSYNC_RDMA
+ 	int i;
+@@ -1147,6 +1150,7 @@
+ 	if (cur_dispbuf2)
+ 		need_disable_vd[1] = true;
+ 	if (is_amdv_enable()) {
++		el_dropped = cur_dispbuf2 != NULL;
+ 		if (cur_dispbuf2 == &vf_local2) {
+ 			cur_dispbuf2 = NULL;
+ 		} else if (cur_dispbuf2) {
+@@ -1239,6 +1243,9 @@
+ 	if (cur_dispbuf[0])
+ 		keeped = vf_keep_current
+ 			(cur_dispbuf[0], el_vf);
++#ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
++	dv_kept_without_el = keeped > 0 && el_dropped;
++#endif
+ 
+ 	pr_info("%s: vd1 used: %s, vd2 used: %s, vd3 used: %s, keep_ret:%d, black_out:%d, cur_dispbuf:%p\n",
+ 		__func__,
+@@ -1514,6 +1521,10 @@
+ 			if (is_tunnel_mode(RECEIVER_NAME)) {
+ 				dv_inst_map(&dv_inst);
+ 				pr_info("video receiver map dv_inst %d\n", dv_inst);
++				if (dv_kept_without_el &&
++				    cur_dispbuf[0] == &vf_local[0])
++					amdv_redecide_kept_frame();
++				dv_kept_without_el = false;
+ 			}
+ 		}
+ #endif
+--- a/include/linux/amlogic/media/amdolbyvision/dolby_vision.h
++++ b/include/linux/amlogic/media/amdolbyvision/dolby_vision.h
+@@ -165,6 +165,7 @@
+ int get_amdv_target_mode(void);
+ int get_amdv_mode_for(const struct vinfo_s *vinfo);
+ void amdv_set_toggle_flag(int flag);
++void amdv_redecide_kept_frame(void);
+ int amdv_wait_metadata(struct vframe_s *vf, enum vd_path_e vd_path);
+ int amdv_pop_metadata(void);
+ int amdv_update_metadata(struct vframe_s *vf, enum vd_path_e vd_path, bool drop_flag);
