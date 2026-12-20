@@ -1,0 +1,173 @@
+From: GoldenGuts <51854855+GoldenGuts@users.noreply.github.com>
+Date: Sun, 20 Dec 2026 06:30:00 +0530
+Subject: [PATCH] vh265: key the EL only when it rides with its own BL picture
+
+0014 gives an EL picture the key of the BL picture the master is on when
+the EL picture starts. That holds only while the stream carries each EL
+picture in the access unit of its own BL picture. Some single-track FEL
+files do not. On Stranger Things S05 (libmatroska 1.6.3 mux) every EL
+picture rides two access units ahead of its BL; with H265_DEBUG_DV the
+EL picture decoded with each BL picture is, in decode order:
+
+  bl poc  1  3  8  6  5  7 12 10  9 11
+  el poc  8  6  5  7 12 10  9 11 16 14
+
+(Avatar: The Way of Water, for comparison: el poc == bl poc throughout.)
+
+Each EL then carries the key of another access unit. amdv (0046) finds
+a later key at the head of the EL queue for about 3 BLs in 4, shows
+them BL-only ("dvel: bl key 116:9 has no el, el 116:10 is for a later
+bl", "AMDV ERROR: bl(...) not found el"), and on a TV-led output each
+of those is "VID: VD1 off with async true" - a black frame. 20 s of
+S05E01 on an AM9 Pro (S905X5), RC3: 358 "not found el", 118 VD1 off,
+dvel_keyed=0 (0013's counting): 0 and 0. Both decoders still output
+in POC order, so the positional pairing pairs these files correctly.
+
+Copy the key only when the EL picture's POC equals the POC of the BL
+picture it starts on. A mismatch among the first DV_KEY_PROBATION (32)
+EL pictures of a coded video sequence, or DV_KEY_MISMATCH_MAX (3) in a
+row after that, turns the keys off for the decoder pair: both instances
+stop stamping and post_video_frame() hands out key 0 from then on, also
+for pictures stamped earlier, so amdv pairs the rest of the session by
+0013's counting (dvel_keyed_on() is false for a key of 0).
+
+The probation is there because a mismatched EL picture keeps key 0,
+which amdv retires if its BL went out keyed: the decision has to come
+before more than a frame or two have been output. At a start or a seek
+the EL of the IRAP rides with it and matches; the offset shows on the
+next EL picture (S05, every seek: one or two matches, then a mismatch).
+It restarts with each BL epoch because S05E01 and S05E02 open with an
+aligned sequence and go out of step at the next one; with a
+session-wide probation the 3-mismatch window cost one BL-only frame at
+the start of each of them.
+
+Aligned streams keep the keys: no switch on Avatar: The Way of Water in
+any run. /sys/module/amvdec_h265/parameters/dv_key_unaligned_count
+counts the sessions that switched, and each switch logs one line:
+
+  vh265: el poc 4 starts on bl poc 21 after 2 matched - the layers are
+  not carried in the same access unit, dv_au_key off for this session
+
+Tested on an AM9 Pro (S905X5, S6) with RC3 (BUILD_ID c5c7b1e), the
+module built from the RC3 sources against the RC3 kernel (all 197
+imported symbol CRCs identical to the shipped amvdec_h265.ko), dvel_keyed
+at its default (-1). 10 s open, 20 s play, 4 x smallforward, per file:
+
+                      not found el     VD1 off    unaligned
+                      open play skip   play skip  switches
+  S05E01 FEL            0    0    0      0    4      5
+  S05E02 FEL            0    0    0      0    4      5
+  S05E03 FEL            0    0    0      0    4      5
+  Avatar TWOW FEL       0    0    0      0    4      0
+  Dune (2021) MEL       0    0    0      0    0      0
+  Blade Runner 2049 P8  0    0    0      0    0      0
+
+(One VD1 off per skip is the flush at the seek; RC3 as shipped, same
+skips: 375 "not found el" and 129 VD1 off on S05E01.)
+---
+diff --git a/drivers/frame_provider/decoder/h265/vh265.c b/drivers/frame_provider/decoder/h265/vh265.c
+index 24b8e8b..1d16a89 100644
+--- a/drivers/frame_provider/decoder/h265/vh265.c
++++ b/drivers/frame_provider/decoder/h265/vh265.c
+@@ -1973,6 +1973,12 @@ struct hevc_state_s {
+ 	bool dv_key_on;
+ 	u32 dv_key_epoch;
+ 	bool dv_key_new_cvs;
++	/* base layer: EL pictures of this coded video sequence that started on
++	 * their own BL picture (counted up to DV_KEY_PROBATION), and the run of
++	 * EL pictures since the last such one that started on another
++	 */
++	u32 dv_key_matched;
++	u32 dv_key_mismatch;
+ #endif
+ 	u32 poc_error_count;
+ 	u32 timeout_flag;
+@@ -7741,8 +7747,50 @@ static int check_ref_pic_drop_flag(struct hevc_state_s *hevc)
+  * picture starts - the picture the vendor marks dv_enhance_exist at the same
+  * moment, and the one patch 0006 releases when the EL ends the access unit.
+  * S6 and G12B only; elsewhere the key stays 0 and amdv pairs as before.
++ *
++ * That holds only while the stream carries each EL picture in the access
++ * unit of its own BL picture, so the two have the same POC. Some single-track
++ * FEL files carry the EL ahead of its BL (Stranger Things S05: every EL
++ * picture rides two access units early, el poc 8 on bl poc 1, 6 on 3, 5 on
++ * 8). Copying the key then gives each EL the key of another picture: amdv
++ * finds a later key at the head of the queue for ~3 BLs in 4 and shows them
++ * BL-only, which on a TV-led output is a black frame each (VD1 off), and
++ * pairs the rest with the wrong EL. The positional pairing before the keys
++ * plays these files clean, because both decoders still output in POC order.
++ * So the key is copied only when the POCs agree. A mismatch among the first
++ * DV_KEY_PROBATION EL pictures of a coded video sequence (of the session, and
++ * again after each IDR or BLA of the BL), or DV_KEY_MISMATCH_MAX in a row
++ * later on, turns the keys off for this decoder pair: both instances stop
++ * stamping and post_video_frame() hands out key 0 from then on, also for
++ * pictures stamped earlier, so amdv pairs the rest of the session by 0013's
++ * counting. A mismatched EL picture keeps key 0, which amdv retires if its
++ * BL went out keyed, so the decision has to come before more than a frame or
++ * two have been output: the first IRAP of a session (a start or a seek)
++ * usually matches, as the EL of the IRAP rides with it, and the second EL
++ * picture is the first to show the offset. Seen on S05 at every seek: one or
++ * two matches, then a mismatch. At the start of S05E01 and S05E02 the first
++ * sequence (the opening card) is aligned and the offset starts with the
++ * next one, hence the probation restarts with each sequence.
+  */
++#define DV_KEY_PROBATION 32
++#define DV_KEY_MISMATCH_MAX 3
++
+ static atomic_t dv_au_epoch = ATOMIC_INIT(0);
++static unsigned int dv_key_unaligned_count;
++module_param(dv_key_unaligned_count, uint, 0444);
++MODULE_PARM_DESC(dv_key_unaligned_count,
++	"dual-layer sessions whose EL is not carried with its own BL picture (dv_au_key off)");
++
++static void dv_au_key_off(struct hevc_state_s *hevc_ba,
++	struct hevc_state_s *hevc_el)
++{
++	hevc_ba->dv_key_on = false;
++	hevc_el->dv_key_on = false;
++	dv_key_unaligned_count++;
++	pr_info("vh265: el poc %d starts on bl poc %d after %u matched - the layers are not carried in the same access unit, dv_au_key off for this session\n",
++		hevc_el->curr_POC, hevc_ba->cur_pic->POC,
++		hevc_ba->dv_key_matched);
++}
+ 
+ static void dv_au_key_stamp(struct hevc_state_s *hevc, struct vdec_s *vdec)
+ {
+@@ -7761,14 +7809,25 @@ static void dv_au_key_stamp(struct hevc_state_s *hevc, struct vdec_s *vdec)
+ 			hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_BLA_N_LP) {
+ 			hevc->dv_key_epoch = (u32)atomic_inc_return(&dv_au_epoch);
+ 			hevc->dv_key_new_cvs = false;
++			hevc->dv_key_matched = 0;
++			hevc->dv_key_mismatch = 0;
+ 		}
+ 		/* the sign bit flipped: signed POC order as unsigned order */
+ 		pic->dv_au_key = ((u64)hevc->dv_key_epoch << 32) |
+ 			((u32)hevc->curr_POC ^ 0x80000000u);
+ 	} else if (vdec->master) {
+ 		hevc_ba = (struct hevc_state_s *)vdec->master->private;
+-		if (hevc_ba->cur_pic)
+-			pic->dv_au_key = hevc_ba->cur_pic->dv_au_key;
++		if (hevc_ba->dv_key_on && hevc_ba->cur_pic) {
++			if (hevc_ba->cur_pic->POC == hevc->curr_POC) {
++				if (hevc_ba->dv_key_matched < DV_KEY_PROBATION)
++					hevc_ba->dv_key_matched++;
++				hevc_ba->dv_key_mismatch = 0;
++				pic->dv_au_key = hevc_ba->cur_pic->dv_au_key;
++			} else if (hevc_ba->dv_key_matched < DV_KEY_PROBATION ||
++				++hevc_ba->dv_key_mismatch >= DV_KEY_MISMATCH_MAX) {
++				dv_au_key_off(hevc_ba, hevc);
++			}
++		}
+ 	}
+ 	hevc_print(hevc, H265_DEBUG_DV, "%s poc %d dv_au_key %llx\n",
+ 		vdec->slave ? "bl" : "el", hevc->curr_POC, pic->dv_au_key);
+@@ -10681,6 +10740,9 @@ static int post_video_frame(struct vdec_s *vdec, struct PIC_s *pic)
+ 		vf->src_fmt.play_id = vdec->inst_cnt;
+ #ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
+ 		vf->dv_au_key = pic->dv_au_key;
++		/* 0 once dv_au_key_off() ran, for pictures stamped before too */
++		if (!hevc->dv_key_on)
++			vf->dv_au_key = 0;
+ #else
+ 		vf->dv_au_key = 0;
+ #endif
