@@ -1,0 +1,189 @@
+Subject: use D-Bus from the loop thread only, on a private connection
+
+libdbus wrappers of dbussy and asyncio loops are not thread safe, but the
+add-on called them from its script thread while the loop thread dispatched
+on the same connection. That crashed Kodi in libdbus at random.
+
+The shared system bus connection also outlives the add-on's interpreter.
+After a restart of the add-on, e.g. by loading a profile, it kept calling
+the filter of the stopped instance.
+
+--- a/src/resources/lib/dbus_bluez.py
++++ b/src/resources/lib/dbus_bluez.py
+@@ -116,6 +116,7 @@
+ 
+ class Listener(object):
+ 
++    @dbus_utils.on_loop
+     def __init__(self):
+         dbus_utils.BUS.listen_objects_added(func=self._on_interfaces_added)
+         dbus_utils.BUS.listen_objects_removed(func=self._on_interfaces_removed)
+--- a/src/resources/lib/dbus_connman.py
++++ b/src/resources/lib/dbus_connman.py
+@@ -89,6 +89,7 @@
+ 
+ class Listener(object):
+ 
++    @dbus_utils.on_loop
+     def __init__(self):
+         dbus_utils.BUS.listen_signal(
+             interface=INTERFACE_MANAGER,
+--- a/src/resources/lib/dbus_obex.py
++++ b/src/resources/lib/dbus_obex.py
+@@ -55,6 +55,7 @@
+ 
+ class Listener(object):
+ 
++    @dbus_utils.on_loop
+     def __init__(self):
+         dbus_utils.BUS.listen_propchanged(
+             interface=dbussy.DBUS.INTERFACE_PROPERTIES,
+--- a/src/resources/lib/dbus_utils.py
++++ b/src/resources/lib/dbus_utils.py
+@@ -3,6 +3,8 @@
+ # Copyright (C) 2020-present Team CoreELEC (https://coreelec.org)
+ 
+ import asyncio
++import concurrent.futures
++import functools
+ import threading
+ 
+ import dbussy
+@@ -16,6 +18,33 @@
+ PATH_AGENT = ''
+ 
+ 
++def off_loop():
++    return LOOP_THREAD.is_alive() and threading.current_thread() is not LOOP_THREAD
++
++
++def wait_for(coroutine, timeout=None):
++    # gives up when the loop thread ends, nothing would complete the future then
++    future = asyncio.run_coroutine_threadsafe(coroutine, LOOP)
++    while LOOP_THREAD.is_alive() and not future.done() and (timeout is None or timeout > 0):
++        concurrent.futures.wait([future], timeout=1)
++        if timeout is not None:
++            timeout -= 1
++    return future.result(timeout=0)
++
++
++def on_loop(function):
++    # BUS and LOOP are not thread safe, only the loop thread may use them
++    @functools.wraps(function)
++    def wrapper(*args, **kwargs):
++        if not off_loop():
++            return function(*args, **kwargs)
++
++        async def call():
++            return function(*args, **kwargs)
++        return wait_for(call())
++    return wrapper
++
++
+ class Agent(object):
+ 
+     def __init__(self, bus_name, path_agent):
+@@ -25,6 +54,7 @@
+             self.register_agent()
+         self.watch_name()
+ 
++    @on_loop
+     @log.log_function()
+     def watch_name(self):
+         BUS.listen_signal(
+@@ -39,6 +69,7 @@
+         if name == self.bus_name and new_owner != '':
+             self.register_agent()
+ 
++    @on_loop
+     @log.log_function()
+     def register_agent(self):
+         BUS.request_name(
+@@ -47,6 +78,7 @@
+             path=self.path_agent, interface=self, fallback=True)
+         self.manager_register_agent()
+ 
++    @on_loop
+     @log.log_function()
+     def unregister_agent(self):
+         self.manager_unregister_agent()
+@@ -94,6 +126,7 @@
+             self.join(timeout=2)
+ 
+ 
++@on_loop
+ def list_names():
+     return BUS[dbussy.DBUS.SERVICE_DBUS]['/'].get_interface(dbussy.DBUS.INTERFACE_DBUS).ListNames()[0]
+ 
+@@ -111,6 +144,9 @@
+ 
+ 
+ def call_method(bus_name, path, interface, method_name, *args, **kwargs):
++    if off_loop():
++        return wait_for(call_async_method(
++            bus_name, path, interface, method_name, *args, **kwargs))
+     interface = BUS[bus_name][path].get_interface(interface)
+     method = getattr(interface, method_name)
+     result = method(*args, **kwargs)
+@@ -127,9 +163,8 @@
+ 
+ 
+ def run_method(bus_name, path, interface, method_name, *args, **kwargs):
+-    future = asyncio.run_coroutine_threadsafe(call_async_method(
+-        bus_name, path, interface, method_name, *args, **kwargs), LOOP)
+-    return future.result(timeout=30)
++    return wait_for(call_async_method(
++        bus_name, path, interface, method_name, *args, **kwargs), timeout=30)
+ 
+ 
+ try:
+@@ -138,7 +173,11 @@
+     LOOP = asyncio.new_event_loop()
+ asyncio.set_event_loop(LOOP)
+ 
+-BUS = ravel.system_bus()
++# The shared connection outlives this interpreter and would keep calling into it
++# after a restart of the add-on. A private one can be closed.
++BUS = ravel.Connection(dbussy.Connection.bus_get(
++    dbussy.DBUS.BUS_SYSTEM, private=True), False).register_additional_standard()
++BUS.connection.set_exit_on_disconnect(False)
+ BUS.attach_asyncio(LOOP)
+ LOOP_THREAD = LoopThread(LOOP)
+ LOOP_THREAD.daemon = True  # Ensure Python exits even if thread is blocked
+--- a/src/resources/lib/eap_8021x.py
++++ b/src/resources/lib/eap_8021x.py
+@@ -148,6 +148,7 @@
+         self.certificates = {}
+         self.received = threading.Event()
+ 
++    @dbus_utils.on_loop
+     def start(self):
+         dbus_utils.BUS.listen_signal(
+             interface=WPA_INTERFACE,
+@@ -156,6 +157,7 @@
+             path=WPA_PATH,
+             name='Certification')
+ 
++    @dbus_utils.on_loop
+     def stop(self):
+         try:
+             dbus_utils.BUS.unlisten_signal(
+--- a/src/service.py
++++ b/src/service.py
+@@ -160,6 +160,8 @@
+         for task in asyncio.all_tasks(dbus_utils.LOOP):
+             task.cancel()
+     dbus_utils.LOOP.call_soon_threadsafe(_cancel_all_tasks)
++    # stop_service() uses D-Bus from this thread, the loop must be done by then
++    dbus_utils.LOOP_THREAD.stop()
+ except Exception:
+     pass
+ oe.stop_service()
+@@ -186,6 +188,7 @@
+         dbussy.dbus.dbus_connection_set_timeout_functions(
+             conn._dbobj, None, None, None, None, None)
+         conn.loop = None
++        conn.close()
+     dbus_utils.BUS._server_dispatch = None
+     dbus_utils.BUS._client_dispatch = None
+ except Exception:
