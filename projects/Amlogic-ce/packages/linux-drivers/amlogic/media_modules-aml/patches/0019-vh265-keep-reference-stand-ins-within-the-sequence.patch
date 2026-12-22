@@ -1,0 +1,172 @@
+From e4b13dff9b71b50c5b1e5f869c525714d1350436 Mon Sep 17 00:00:00 2001
+From: matthane <matthan.evans@icloud.com>
+Date: Tue, 15 Dec 2026 14:26:21 -0600
+Subject: [PATCH 19/24] vh265: keep reference stand-ins within the sequence
+
+A missing reference is replaced by the picture with the nearest POC.
+That could be one from before an IDR or BLA, never decoded, of another
+size or of the other MV-HEVC view. A decoded reference was replaced as
+well if a flush had cleared its referenced flag. The mmu copy for a
+damaged IDR relied on the old POCs.
+---
+ drivers/frame_provider/decoder/h265/vh265.c   | 27 ++++++++++++---
+ .../frame_provider/decoder/h265_fb/vh265_fb.c | 34 ++++++++++++++-----
+ 2 files changed, 47 insertions(+), 14 deletions(-)
+
+diff --git a/drivers/frame_provider/decoder/h265/vh265.c b/drivers/frame_provider/decoder/h265/vh265.c
+index a09248220..d4c941546 100644
+--- a/drivers/frame_provider/decoder/h265/vh265.c
++++ b/drivers/frame_provider/decoder/h265/vh265.c
+@@ -5049,9 +5049,16 @@ static int ref_pic_error_handle(struct hevc_state_s *hevc)
+ 	if (hevc->error_handle_mode == 2) {
+ 		for (i = 0; i < MAX_REF_PIC_NUM; i++) {
+ 			tmp_pic = hevc->m_PIC[i];
++			/* only a decoded picture of this sequence, view and size can stand in */
+ 			if ((tmp_pic == NULL)
+ 				|| (tmp_pic->index == -1)
+-				|| (tmp_pic->BUF_index == -1))
++				|| (tmp_pic->BUF_index == -1)
++				|| (tmp_pic->POC == INVALID_POC)
++				|| (tmp_pic->dis_mark == 0)
++				|| (tmp_pic->width != hevc->pic_w)
++				|| (tmp_pic->height != hevc->pic_h)
++				|| (hevc->mvhevc_pair &&
++				abs(tmp_pic->POC - pic->POC) >= hevc->mvhevc_poc_offset / 2))
+ 				continue;
+ 
+ 			if ((tmp_pic->POC < pic->POC)
+@@ -5069,8 +5076,11 @@ static int ref_pic_error_handle(struct hevc_state_s *hevc)
+ 	}
+ 
+ 	for (i = 0; i < pic->RefNum_L0; i++) {
+-		tmp_pic = get_ref_pic_by_POC(hevc, pic->m_aiRefPOCList0[pic->slice_idx][i]);
+-		if (tmp_pic == NULL) {
++		tmp_pic = get_pic_by_POC(hevc, pic->m_aiRefPOCList0[pic->slice_idx][i]);
++		if ((tmp_pic == NULL)
++			|| (tmp_pic->dis_mark == 0)
++			|| (tmp_pic->width != hevc->pic_w)
++			|| (tmp_pic->height != hevc->pic_h)) {
+ 			pic->error_mark = 1;
+ 			if (hevc->error_handle_mode == 1) {
+ 				l0_num++;
+@@ -5099,8 +5109,11 @@ static int ref_pic_error_handle(struct hevc_state_s *hevc)
+ 	}
+ 
+ 	for (i = 0; i < pic->RefNum_L1; i++) {
+-		tmp_pic = get_ref_pic_by_POC(hevc, pic->m_aiRefPOCList1[pic->slice_idx][i]);
+-		if (tmp_pic == NULL) {
++		tmp_pic = get_pic_by_POC(hevc, pic->m_aiRefPOCList1[pic->slice_idx][i]);
++		if ((tmp_pic == NULL)
++			|| (tmp_pic->dis_mark == 0)
++			|| (tmp_pic->width != hevc->pic_w)
++			|| (tmp_pic->height != hevc->pic_h)) {
+ 			pic->error_mark = 1;
+ 			if (hevc->error_handle_mode == 1) {
+ 				l1_num++;
+@@ -6993,6 +7006,9 @@ static void flush_output(struct hevc_state_s *hevc, struct PIC_s *pic)
+ 		if (pic->POC != INVALID_POC && !pic->ip_mode)
+ 			pic->output_mark = mvhevc_pair_output(hevc, pic);
+ 		pic->recon_mark = 1;
++		/* a skipped picture has no decoded_poc */
++		if (pic->POC == hevc->decoded_poc)
++			pic->dis_mark = 1;
+ 	}
+ 
+ 	hevc_print(hevc, H265_DEBUG_BUFMGR, "start flush output\n");
+@@ -7279,6 +7295,7 @@ static inline void hevc_pre_pic(struct hevc_state_s *hevc,
+ 			pic = get_pic_by_POC(hevc, decoded_poc);
+ 
+ 		flush_output(hevc, pic);
++		clear_poc_flag(hevc);
+ 		hevc->res_change = false;
+ 	}
+ 
+diff --git a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+index 49ee6d134..d21fe5518 100644
+--- a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
++++ b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+@@ -5651,9 +5651,14 @@ static int ref_pic_error_handle(struct hevc_state_s *hevc)
+ 	if (hevc->error_handle_mode == 2) {
+ 		for (i = 0; i < MAX_REF_PIC_NUM; i++) {
+ 			tmp_pic = hevc->m_PIC[i];
++			/* only a decoded picture of this sequence and size can stand in */
+ 			if ((tmp_pic == NULL)
+ 				|| (tmp_pic->index == -1)
+-				|| (tmp_pic->BUF_index == -1))
++				|| (tmp_pic->BUF_index == -1)
++				|| (tmp_pic->POC == INVALID_POC)
++				|| (tmp_pic->dis_mark == 0)
++				|| (tmp_pic->width != hevc->pic_w)
++				|| (tmp_pic->height != hevc->pic_h))
+ 				continue;
+ 
+ 			if ((tmp_pic->POC < pic->POC)
+@@ -5671,8 +5676,11 @@ static int ref_pic_error_handle(struct hevc_state_s *hevc)
+ 	}
+ 
+ 	for (i = 0; i < pic->RefNum_L0; i++) {
+-		tmp_pic = get_ref_pic_by_POC(hevc, pic->m_aiRefPOCList0[pic->slice_idx][i]);
+-		if (tmp_pic == NULL) {
++		tmp_pic = get_pic_by_POC(hevc, pic->m_aiRefPOCList0[pic->slice_idx][i]);
++		if ((tmp_pic == NULL)
++			|| (tmp_pic->dis_mark == 0)
++			|| (tmp_pic->width != hevc->pic_w)
++			|| (tmp_pic->height != hevc->pic_h)) {
+ 			pic->error_mark = 1;
+ 			if (hevc->error_handle_mode == 1) {
+ 				l0_num++;
+@@ -5701,8 +5709,11 @@ static int ref_pic_error_handle(struct hevc_state_s *hevc)
+ 	}
+ 
+ 	for (i = 0; i < pic->RefNum_L1; i++) {
+-		tmp_pic = get_ref_pic_by_POC(hevc, pic->m_aiRefPOCList1[pic->slice_idx][i]);
+-		if (tmp_pic == NULL) {
++		tmp_pic = get_pic_by_POC(hevc, pic->m_aiRefPOCList1[pic->slice_idx][i]);
++		if ((tmp_pic == NULL)
++			|| (tmp_pic->dis_mark == 0)
++			|| (tmp_pic->width != hevc->pic_w)
++			|| (tmp_pic->height != hevc->pic_h)) {
+ 			pic->error_mark = 1;
+ 			if (hevc->error_handle_mode == 1) {
+ 				l1_num++;
+@@ -7593,6 +7604,9 @@ static void flush_output(struct hevc_state_s *hevc, struct PIC_s *pic)
+ 		if (pic->POC != INVALID_POC && !pic->ip_mode)
+ 			pic->output_mark = 1;
+ 		pic->recon_mark = 1;
++		/* a skipped picture has no decoded_poc */
++		if (pic->POC == hevc->decoded_poc)
++			pic->dis_mark = 1;
+ 	}
+ 	hevc_print(hevc, H265_DEBUG_BUFMGR, "start flush output\n");
+ 	output_pic_display(hevc, 2, false);
+@@ -7895,6 +7909,7 @@ static inline void hevc_pre_pic(struct hevc_state_s *hevc,
+ 			pic = get_pic_by_POC(hevc, decoded_poc);
+ 
+ 		flush_output(hevc, pic);
++		clear_poc_flag(hevc);
+ 	}
+ }
+ 
+@@ -15958,7 +15973,7 @@ int find_near_pic_index(struct hevc_state_s *hevc, PIC_t* cur_pic)
+ 	struct PIC_s *tmp_pic = NULL;
+ 	u32 f_diff = 0xffffffff;
+ 	u32 b_diff = 0xffffffff;
+-	u32 max_diff = 0;
++	int max_decode_idx = -1;
+ 	int f_index = -1;
+ 	int b_index = -1;
+ 	int max_index = -1;
+@@ -15988,9 +16003,10 @@ int find_near_pic_index(struct hevc_state_s *hevc, PIC_t* cur_pic)
+ 			b_index = i;
+ 		}
+ 
+-		if ((cur_pic->POC < tmp_pic->POC)
+-			&& ((tmp_pic->POC - cur_pic->POC) > max_diff)) {
+-			max_diff = tmp_pic->POC - cur_pic->POC;
++		/* the pictures before an IDR or BLA have no POC */
++		if ((tmp_pic->decode_idx < cur_pic->decode_idx)
++			&& (tmp_pic->decode_idx > max_decode_idx)) {
++			max_decode_idx = tmp_pic->decode_idx;
+ 			max_index = i;
+ 		}
+ 	}

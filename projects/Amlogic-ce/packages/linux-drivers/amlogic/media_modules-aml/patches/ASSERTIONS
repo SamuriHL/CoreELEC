@@ -119,3 +119,10 @@ drivers/frame_provider/decoder/vc1/vvc1.c:#include "../utils/config_parser.h":1
 drivers/frame_provider/decoder/vc1/vvc1.c:"parm_vc1_progressive",:1
 drivers/frame_provider/decoder/vc1/vvc1.c:vc1_progressive = vc1_validated_on && vc1_progressive_cfg;:1
 drivers/frame_provider/decoder/vc1/vvc1.c:((reg & INTERLACE_FLAG) && !vc1_progressive) ? 1 : 0;:1
+# 0017-0022, 0024: upstream vh265 damage and sequence start fixes
+drivers/frame_provider/decoder/h265/vh265.c:/* a picture without its first slice has no buffer */:1
+drivers/frame_provider/decoder/h265/vh265.c:[BM] current pic is IDR or BLA:1
+drivers/frame_provider/decoder/h265/vh265.c:clear_poc_flag(hevc);:2
+drivers/frame_provider/decoder/h265/vh265.c:hevc->dv_key_new_cvs = true;:1
+drivers/frame_provider/decoder/h265/vh265.c:hevc->dv_key_start_open = true;:1
+drivers/frame_provider/decoder/h265/vh265.c:pic->POC == hevc->m_pocRandomAccess:2

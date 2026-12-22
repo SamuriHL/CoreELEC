@@ -1,0 +1,98 @@
+From b343357389e33c21e35e20b6521279f1449221b6 Mon Sep 17 00:00:00 2001
+From: matthane <matthan.evans@icloud.com>
+Date: Tue, 15 Dec 2026 14:31:28 -0600
+Subject: [PATCH 17/24] vh265: skip a picture if its first slice is lost
+
+In vh265.c the other slices went into the previous picture, whose unused
+pages were already freed, so the hardware could write into memory in use
+elsewhere. vh265_fb.c skipped them but lost the previous picture, which
+waits for its output mark until the next header. slice_count was reset
+after the hardware start, so a fast first header was not counted.
+---
+ drivers/frame_provider/decoder/h265/vh265.c       | 9 +++++++--
+ drivers/frame_provider/decoder/h265_fb/vh265_fb.c | 9 ++++++---
+ 2 files changed, 13 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/frame_provider/decoder/h265/vh265.c b/drivers/frame_provider/decoder/h265/vh265.c
+index 24b8e8b43..4079e04b8 100644
+--- a/drivers/frame_provider/decoder/h265/vh265.c
++++ b/drivers/frame_provider/decoder/h265/vh265.c
+@@ -8128,6 +8128,12 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 				return -1;
+ 			}
+ 		} else {
++			/* a picture without its first slice has no buffer */
++			if (hevc->slice_count == 0) {
++				hevc->curr_POC = hevc->iPrevPOC;
++				hevc->cur_pic = NULL;
++				return 4;
++			}
+ 			if (get_dbg_flag(hevc) & H265_DEBUG_HAS_AUX_IN_SLICE) {
+ #ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
+ 				if (vdec->master == NULL &&
+@@ -12764,7 +12770,6 @@ muti_output:
+ 			hevc_print(hevc, PRINT_FLAG_VDEC_STATUS,
+ 				"%s, bufmgr ret %d skip, DEC_RESULT_DONE\n",
+ 				__func__, ret);
+-			hevc->decoded_poc = INVALID_POC;
+ 			hevc->decoding_pic = NULL;
+ 			hevc->dec_result = DEC_RESULT_DONE;
+ 			if ((hevc->new_pic) && (hevc->cur_pic != NULL)) {
+@@ -15784,6 +15789,7 @@ static void run(struct vdec_s *vdec, unsigned long mask,
+ 	if (get_dbg_flag(hevc) & H265_DEBUG_BUFMGR_MORE)
+ 		dump_pic_list(hevc);
+ 	backup_decode_state(hevc);
++	hevc->slice_count = 0;
+ 
+ 	hevc->timeout_flag = TIMEOUT_INIT;
+ 	start_process_time(hevc);
+@@ -15795,7 +15801,6 @@ static void run(struct vdec_s *vdec, unsigned long mask,
+ 	amhevc_start();
+ 	vdec_profile(hw_to_vdec(hevc), VDEC_PROFILE_DECODER_START, CORE_MASK_HEVC);
+ 	hevc->stat |= STAT_VDEC_RUN;
+-	hevc->slice_count = 0;
+ 	ATRACE_COUNTER(hevc->trace.decode_time_name, DECODER_RUN_END);
+ }
+ 
+diff --git a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+index b0e351df8..126b63877 100644
+--- a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
++++ b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+@@ -8767,8 +8767,12 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 				return -1;
+ 			}
+ 		} else {
+-			if (hevc->slice_count == 0)
++			/* a picture without its first slice has no buffer */
++			if (hevc->slice_count == 0) {
++				hevc->curr_POC = hevc->iPrevPOC;
++				hevc->cur_pic = NULL;
+ 				return 4;
++			}
+ 			if (get_dbg_flag(hevc) & H265_DEBUG_HAS_AUX_IN_SLICE) {
+ #ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
+ 				if (vdec->master == NULL &&
+@@ -13957,7 +13961,6 @@ force_output:
+ 			hevc_print(hevc, PRINT_FLAG_VDEC_STATUS,
+ 				"%s, bufmgr ret %d skip, DEC_RESULT_DONE\n",
+ 				__func__, ret);
+-			hevc->decoded_poc = INVALID_POC;
+ 			hevc->decoding_pic = NULL;
+ 			hevc->dec_result = DEC_RESULT_DONE;
+ 			if ((hevc->new_pic) && (hevc->cur_pic != NULL)) {
+@@ -17806,6 +17809,7 @@ static void run(struct vdec_s *vdec, unsigned long mask,
+ 	if (get_dbg_flag(hevc) & H265_DEBUG_BUFMGR_MORE)
+ 		dump_pic_list(hevc);
+ 	backup_decode_state(hevc);
++	hevc->slice_count = 0;
+ 
+ 	start_process_time(hevc);
+ 	mod_timer(&hevc->timer, jiffies);
+@@ -17823,7 +17827,6 @@ static void run(struct vdec_s *vdec, unsigned long mask,
+ 	vdec_profile(hw_to_vdec(hevc), VDEC_PROFILE_DECODER_START, CORE_MASK_HEVC);
+ 
+ 	hevc->stat |= STAT_VDEC_RUN;
+-	hevc->slice_count = 0;
+ 	ATRACE_COUNTER(hevc->trace.decode_time_name, DECODER_RUN_END);
+ #ifdef NEW_FB_CODE
+ 	}

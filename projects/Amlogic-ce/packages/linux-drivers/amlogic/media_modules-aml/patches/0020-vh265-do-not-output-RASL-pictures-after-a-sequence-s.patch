@@ -1,0 +1,268 @@
+From 199a6764c1f033de09d82703f61624ffd4f41d34 Mon Sep 17 00:00:00 2001
+From: matthane <matthan.evans@icloud.com>
+Date: Tue, 15 Dec 2026 10:42:38 -0600
+Subject: [PATCH 20/24] vh265: do not output RASL pictures after a sequence
+ start
+
+The RASL pictures of the first IRAP of a sequence reference pictures
+from before it, which are gone. After an end of sequence they were
+shown broken with a nal_skip_policy of 0 or 1. A size change did not
+count as a start. A flush of lost enhancement layer data did, though
+the sequence goes on and the base layer saw no start.
+
+[rebased on 0004 and 0014. 0014 marked a new pair key epoch in the block
+removed here: marked at the new place, once per open start and once for
+its IRAP, as the start now stays open until an IRAP]
+---
+ drivers/frame_provider/decoder/h265/vh265.c   | 72 +++++++++----------
+ .../frame_provider/decoder/h265_fb/vh265_fb.c | 57 +++++++--------
+ 2 files changed, 59 insertions(+), 70 deletions(-)
+
+diff --git a/drivers/frame_provider/decoder/h265/vh265.c b/drivers/frame_provider/decoder/h265/vh265.c
+index d4c941546..1417b5739 100644
+--- a/drivers/frame_provider/decoder/h265/vh265.c
++++ b/drivers/frame_provider/decoder/h265/vh265.c
+@@ -1973,6 +1973,7 @@ struct hevc_state_s {
+ 	bool dv_key_on;
+ 	u32 dv_key_epoch;
+ 	bool dv_key_new_cvs;
++	bool dv_key_start_open;
+ #endif
+ 	u32 poc_error_count;
+ 	u32 timeout_flag;
+@@ -2507,9 +2508,14 @@ static void dump_log(struct hevc_state_s *hevc)
+ static unsigned char is_skip_decoding(struct hevc_state_s *hevc,
+ 		struct PIC_s *pic)
+ {
++	struct vdec_s *vdec = hw_to_vdec(hevc);
++
+ 	if (pic->error_mark
+ 		&& ((hevc->ignore_bufmgr_error & 0x1) == 0))
+ 		return 1;
++	/* dual layer decodes these as well, a skip puts the layers out of step */
++	if (pic->nodisp_mark && !vdec->master && !vdec->slave)
++		return 1;
+ 	return 0;
+ }
+ 
+@@ -6881,7 +6887,9 @@ static struct PIC_s *get_new_pic(struct hevc_state_s *hevc,
+ 		new_pic->mvhevc_swap = mvhevc_swap_views && !hevc->i_only;
+ 		new_pic->error_mark = 0;
+ 		new_pic->dis_mark = 0;
+-		new_pic->nodisp_mark = 0;
++		new_pic->nodisp_mark = hevc->m_pocRandomAccess != -MAX_INT &&
++			(hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_RASL_N ||
++			hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_TFD);
+ 		new_pic->fast_output_done = 0;
+ 		new_pic->sei_present_flag = 0;
+ 		/* new_pic->output_ready = 0; */
+@@ -7892,6 +7900,9 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 			hevc->pic_h = rpm_param->p.pic_height_in_luma_samples;
+ 			hevc->frame_width = hevc->pic_w;
+ 			hevc->frame_height = hevc->pic_h;
++			/* a new sequence, also if this header is parsed again */
++			hevc->m_pocRandomAccess = MAX_INT;
++			hevc->m_pocRandomAccess_bak = MAX_INT;
+ 			hevc->res_change = true;
+ #ifdef LOSLESS_COMPRESS_MODE
+ 			if ((get_double_write_mode(hevc) & 0x10) == 0)
+@@ -8007,41 +8018,6 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 		hevc->RefNum_L1 = (rpm_param->p.num_ref_idx_l1_active >
+ 			 MAX_REF_ACTIVE) ? MAX_REF_ACTIVE : rpm_param->p.num_ref_idx_l1_active;
+ 
+-		/* skip RASL pictures after CRA/BLA pictures */
+-		if (hevc->m_pocRandomAccess == MAX_INT) {/* first picture */
+-#ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
+-			hevc->dv_key_new_cvs = true;
+-#endif
+-			if (hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_CRA ||
+-				hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_BLA
+-				|| hevc->m_nalUnitType ==
+-				NAL_UNIT_CODED_SLICE_BLANT
+-				|| hevc->m_nalUnitType ==
+-				NAL_UNIT_CODED_SLICE_BLA_N_LP)
+-				hevc->m_pocRandomAccess = hevc->curr_POC;
+-			else
+-				hevc->m_pocRandomAccess = -MAX_INT;
+-		} else if (hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_BLA
+-				   || hevc->m_nalUnitType ==
+-				   NAL_UNIT_CODED_SLICE_BLANT
+-				   || hevc->m_nalUnitType ==
+-				   NAL_UNIT_CODED_SLICE_BLA_N_LP)
+-			hevc->m_pocRandomAccess = hevc->curr_POC;
+-		else if ((hevc->curr_POC < hevc->m_pocRandomAccess) &&
+-				(hevc->nal_skip_policy >= 3) &&
+-				 (hevc->m_nalUnitType ==
+-				  NAL_UNIT_CODED_SLICE_RASL_N ||
+-				  hevc->m_nalUnitType ==
+-				  NAL_UNIT_CODED_SLICE_TFD)) {	/* skip */
+-			if (get_dbg_flag(hevc)) {
+-				hevc_print(hevc, 0,
+-					"RASL picture with POC %d < %d ",
+-					hevc->curr_POC, hevc->m_pocRandomAccess);
+-				hevc_print(hevc, 0,"RandomAccess point POC), skip it\n");
+-			}
+-			return 1;
+-		}
+-
+ 		WRITE_VREG(HEVC_WAIT_FLAG, READ_VREG(HEVC_WAIT_FLAG) | 0x2);
+ 		hevc->skip_flag = 0;
+ 
+@@ -8094,6 +8070,29 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ #endif
+ 			/* prev pic */
+ 			hevc_pre_pic(hevc, pic);
++#ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
++			/* a start stays open until an IRAP: one new key epoch for the
++			 * pictures before it, not one each, and one for the IRAP */
++			if (hevc->m_pocRandomAccess != MAX_INT)
++				hevc->dv_key_start_open = false;
++			else if (!hevc->dv_key_start_open ||
++				(hevc->m_nalUnitType >= NAL_UNIT_CODED_SLICE_BLA &&
++				hevc->m_nalUnitType <= NAL_UNIT_CODED_SLICE_CRA)) {
++				hevc->dv_key_new_cvs = true;
++				hevc->dv_key_start_open = true;
++			}
++#endif
++			/* the RASL pictures of an IRAP that starts a sequence are not output */
++			if (hevc->m_nalUnitType >= NAL_UNIT_CODED_SLICE_BLA &&
++				hevc->m_nalUnitType <= NAL_UNIT_CODED_SLICE_CRA) {
++				if (hevc->m_nalUnitType != NAL_UNIT_CODED_SLICE_CRA ||
++					hevc->m_pocRandomAccess == MAX_INT ||
++					(hevc->PB_skip_mode == 1 &&
++					(hevc->ignore_bufmgr_error & 0x1) == 0))
++					hevc->m_pocRandomAccess = hevc->curr_POC;
++				else
++					hevc->m_pocRandomAccess = -MAX_INT;
++			}
+ 			/*
+ 			 *update referenced of old pictures
+ 			 *(cur_pic->referenced is 1 and not updated)
+@@ -12132,7 +12131,6 @@ muti_output:
+ 					el_pic = get_pic_by_POC(hevc_el,
+ 						hevc_el->curr_POC);
+ 					hevc_el->curr_POC = INVALID_POC;
+-					hevc_el->m_pocRandomAccess = MAX_INT;
+ 					flush_output(hevc_el, el_pic);
+ 					hevc_el->decoded_poc = INVALID_POC; /*
+ 					already call flush_output*/
+diff --git a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+index d21fe5518..0caf2fd24 100644
+--- a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
++++ b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+@@ -1578,6 +1578,7 @@ struct PIC_s {
+ #endif
+ 	unsigned char error_mark;
+ 	unsigned char dis_mark;
++	unsigned char nodisp_mark;
+ 	int slice_idx;
+ 	int *m_aiRefPOCListData;
+ 	int **m_aiRefPOCList0;
+@@ -2924,9 +2925,14 @@ static void dump_log(struct hevc_state_s *hevc)
+ static unsigned char is_skip_decoding(struct hevc_state_s *hevc,
+ 		struct PIC_s *pic)
+ {
++	struct vdec_s *vdec = hw_to_vdec(hevc);
++
+ 	if (pic->error_mark
+ 		&& ((hevc->ignore_bufmgr_error & 0x1) == 0))
+ 		return 1;
++	/* dual layer decodes these as well, a skip puts the layers out of step */
++	if (pic->nodisp_mark && !vdec->master && !vdec->slave)
++		return 1;
+ 	return 0;
+ }
+ 
+@@ -5212,6 +5218,7 @@ void output_pic_display(struct hevc_state_s *hevc, unsigned char flush_flag, boo
+ 			if ((pic_display->error_mark &&
+ 				((hevc->ignore_bufmgr_error & 0x2) == 0)
+ 				&& (hevc->lcu_percentage_threshold == 0))
++				|| pic_display->nodisp_mark
+ 				|| (get_dbg_flag(hevc) &
+ 					H265_DEBUG_DISPLAY_CUR_FRAME)
+ 				|| (get_dbg_flag(hevc) &
+@@ -7469,6 +7476,9 @@ static struct PIC_s *get_new_pic(struct hevc_state_s *hevc,
+ 		new_pic->recon_mark = 0;
+ 		new_pic->error_mark = 0;
+ 		new_pic->dis_mark = 0;
++		new_pic->nodisp_mark = hevc->m_pocRandomAccess != -MAX_INT &&
++			(hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_RASL_N ||
++			hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_TFD);
+ 		new_pic->sei_present_flag = 0;
+ 		new_pic->need_mmu_copy = 0;
+ 		new_pic->decoder_tile_cnt = 0;
+@@ -8516,6 +8526,9 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 			hevc->pic_h = rpm_param->p.pic_height_in_luma_samples;
+ 			hevc->frame_width = hevc->pic_w;
+ 			hevc->frame_height = hevc->pic_h;
++			/* a new sequence, also if this header is parsed again */
++			hevc->m_pocRandomAccess = MAX_INT;
++			hevc->m_pocRandomAccess_bak = MAX_INT;
+ #ifdef LOSLESS_COMPRESS_MODE
+ 			if ((get_double_write_mode(hevc) & 0x10) == 0) {
+ #ifdef NEW_FB_CODE
+@@ -8637,38 +8650,6 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 		hevc->RefNum_L1 = (rpm_param->p.num_ref_idx_l1_active >
+ 				MAX_REF_ACTIVE) ? MAX_REF_ACTIVE : rpm_param->p.num_ref_idx_l1_active;
+ 
+-		/* skip RASL pictures after CRA/BLA pictures */
+-		if (hevc->m_pocRandomAccess == MAX_INT) {/* first picture */
+-			if (hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_CRA ||
+-				hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_BLA
+-				|| hevc->m_nalUnitType ==
+-				NAL_UNIT_CODED_SLICE_BLANT
+-				|| hevc->m_nalUnitType ==
+-				NAL_UNIT_CODED_SLICE_BLA_N_LP)
+-				hevc->m_pocRandomAccess = hevc->curr_POC;
+-			else
+-				hevc->m_pocRandomAccess = -MAX_INT;
+-		} else if (hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_BLA
+-				   || hevc->m_nalUnitType ==
+-				   NAL_UNIT_CODED_SLICE_BLANT
+-				   || hevc->m_nalUnitType ==
+-				   NAL_UNIT_CODED_SLICE_BLA_N_LP)
+-			hevc->m_pocRandomAccess = hevc->curr_POC;
+-		else if ((hevc->curr_POC < hevc->m_pocRandomAccess) &&
+-				(hevc->nal_skip_policy >= 3) &&
+-				 (hevc->m_nalUnitType ==
+-				  NAL_UNIT_CODED_SLICE_RASL_N ||
+-				  hevc->m_nalUnitType ==
+-				  NAL_UNIT_CODED_SLICE_TFD)) {	/* skip */
+-			if (get_dbg_flag(hevc)) {
+-				hevc_print(hevc, 0,
+-					"RASL picture with POC %d < %d ",
+-					hevc->curr_POC, hevc->m_pocRandomAccess);
+-				hevc_print(hevc, 0,"RandomAccess point POC), skip it\n");
+-			}
+-			return 1;
+-		}
+-
+ 		WRITE_VREG(HEVC_WAIT_FLAG, READ_VREG(HEVC_WAIT_FLAG) | 0x2);
+ 		hevc->skip_flag = 0;
+ 
+@@ -8732,6 +8713,17 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ #endif
+ 			/* prev pic */
+ 			hevc_pre_pic(hevc, pic);
++			/* the RASL pictures of an IRAP that starts a sequence are not output */
++			if (hevc->m_nalUnitType >= NAL_UNIT_CODED_SLICE_BLA &&
++				hevc->m_nalUnitType <= NAL_UNIT_CODED_SLICE_CRA) {
++				if (hevc->m_nalUnitType != NAL_UNIT_CODED_SLICE_CRA ||
++					hevc->m_pocRandomAccess == MAX_INT ||
++					(hevc->PB_skip_mode == 1 &&
++					(hevc->ignore_bufmgr_error & 0x1) == 0))
++					hevc->m_pocRandomAccess = hevc->curr_POC;
++				else
++					hevc->m_pocRandomAccess = -MAX_INT;
++			}
+ 			/*
+ 			 *update referenced of old pictures
+ 			 *(cur_pic->referenced is 1 and not updated)
+@@ -13201,7 +13193,6 @@ force_output:
+ 					el_pic = get_pic_by_POC(hevc_el,
+ 						hevc_el->curr_POC);
+ 					hevc_el->curr_POC = INVALID_POC;
+-					hevc_el->m_pocRandomAccess = MAX_INT;
+ 					flush_output(hevc_el, el_pic);
+ 					hevc_el->decoded_poc = INVALID_POC; /*
+ 					already call flush_output*/

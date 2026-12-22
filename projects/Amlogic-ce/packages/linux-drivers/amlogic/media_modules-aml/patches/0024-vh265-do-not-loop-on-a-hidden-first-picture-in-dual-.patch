@@ -1,0 +1,31 @@
+From 7cc0ad675b04561319e1c64f0ab27c4c9e742284 Mon Sep 17 00:00:00 2001
+From: matthane <matthan.evans@icloud.com>
+Date: Tue, 22 Dec 2026 15:18:48 -0500
+Subject: [PATCH 24/24] vh265: do not loop on a hidden first picture in dual
+ layer
+
+In dual layer the first I picture is picked for output whether or not
+it waits for output. Only its forced output needs that. The other
+calls go on until no picture is left, so a first picture that is
+filtered, for example for an error_mark, was picked again forever and
+playback could hang.
+
+[vh265_fb.c only: vh265.c has 0004, which ends the same loop]
+---
+ drivers/frame_provider/decoder/h265_fb/vh265_fb.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+index dbf26353a..0241f387f 100644
+--- a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
++++ b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+@@ -5131,7 +5131,8 @@ static struct PIC_s *output_pic(struct hevc_state_s *hevc,
+ 				fast_output_enable & 0x1) {
+ 				/*fast output for first I picture*/
+ 				pic->num_reorder_pic = 0;
+-				if (vdec->master || vdec->slave)
++				if ((vdec->master || vdec->slave) &&
++					flush_flag == 1)
+ 					pic_display = pic;
+ 				first_pic_flag = 1;
+ 				hevc_print(hevc, 0, "VH265: output first frame\n");

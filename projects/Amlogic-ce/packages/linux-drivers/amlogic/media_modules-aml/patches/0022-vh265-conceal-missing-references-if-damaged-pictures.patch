@@ -1,0 +1,70 @@
+From 588827a96833e11360cfb04e3849775b584ac654 Mon Sep 17 00:00:00 2001
+From: matthane <matthan.evans@icloud.com>
+Date: Tue, 15 Dec 2026 10:42:38 -0600
+Subject: [PATCH 22/24] vh265: conceal missing references if damaged pictures
+ are shown
+
+A missing reference was only replaced with a nal_skip_policy of 0, and
+a slice with a bad merge candidate count was only decoded there. With
+1 the damaged pictures are shown as well, so a lost picture filled the
+screen with noise up to the next keyframe. The fb driver dropped the
+damaged pictures when a frame was fetched.
+---
+ drivers/frame_provider/decoder/h265/vh265.c       | 4 ++--
+ drivers/frame_provider/decoder/h265_fb/vh265_fb.c | 7 ++++---
+ 2 files changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/frame_provider/decoder/h265/vh265.c b/drivers/frame_provider/decoder/h265/vh265.c
+index 89045f54e..36d7ec4da 100644
+--- a/drivers/frame_provider/decoder/h265/vh265.c
++++ b/drivers/frame_provider/decoder/h265/vh265.c
+@@ -5049,7 +5049,7 @@ static int ref_pic_error_handle(struct hevc_state_s *hevc)
+ 	if (pic == NULL)
+ 		return 0;
+ 
+-	if ((hevc->PB_skip_mode != 0) || (pic->slice_type == I_SLICE))
++	if (((hevc->ignore_bufmgr_error & 0x1) == 0) || (pic->slice_type == I_SLICE))
+ 		return 0;
+ 
+ 	if (hevc->error_handle_mode == 2) {
+@@ -8330,7 +8330,7 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 	if ((hevc->MaxNumMergeCand > 5) || (hevc->MaxNumMergeCand < 1)) {
+ 		hevc_print(hevc, H265_DEBUG_BUFMGR, "five_minus_max_num_merge_cand(%d) is Error\n",
+ 			rpm_param->p.five_minus_max_num_merge_cand);
+-		if (hevc->nal_skip_policy == 0) {
++		if (hevc->ignore_bufmgr_error & 0x1) {
+ 			hevc->MaxNumMergeCand = 5;
+ 		} else {
+ 			return 5;
+diff --git a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+index 2134e7cbd..64d159ce1 100644
+--- a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
++++ b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+@@ -5652,7 +5652,7 @@ static int ref_pic_error_handle(struct hevc_state_s *hevc)
+ 	if (pic == NULL)
+ 		return 0;
+ 
+-	if ((hevc->PB_skip_mode != 0) || (pic->slice_type == I_SLICE))
++	if (((hevc->ignore_bufmgr_error & 0x1) == 0) || (pic->slice_type == I_SLICE))
+ 		return 0;
+ 
+ 	if (hevc->error_handle_mode == 2) {
+@@ -8972,7 +8972,7 @@ static int hevc_slice_segment_header_process(struct hevc_state_s *hevc,
+ 	if ((hevc->MaxNumMergeCand > 5) || (hevc->MaxNumMergeCand < 1)) {
+ 		hevc_print(hevc, H265_DEBUG_BUFMGR, "five_minus_max_num_merge_cand(%d) is Error\n",
+ 			rpm_param->p.five_minus_max_num_merge_cand);
+-		if (hevc->nal_skip_policy == 0) {
++		if (hevc->ignore_bufmgr_error & 0x1) {
+ 			hevc->MaxNumMergeCand = 5;
+ 		} else {
+ 			return 5;
+@@ -10687,7 +10687,8 @@ static struct vframe_s *vh265_vf_get(void *op_arg)
+ 			}
+ 		}
+ 
+-		if ((pic->drop_flag) || (pic->error_mark && (hevc->PB_skip_mode != 0))) {
++		if ((pic->drop_flag) || (pic->error_mark &&
++			((hevc->ignore_bufmgr_error & 0x2) == 0))) {
+ 			vh265_vf_put(vf, vdec);
+ 			return NULL;
+ 		}

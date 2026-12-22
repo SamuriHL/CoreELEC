@@ -1,0 +1,67 @@
+From 92242e9ad76ea12226440d4cf92132df1763caa8 Mon Sep 17 00:00:00 2001
+From: matthane <matthan.evans@icloud.com>
+Date: Tue, 15 Dec 2026 14:25:59 -0600
+Subject: [PATCH 18/24] vh265: output the waiting pictures before a BLA
+
+A BLA restarts the POC like an IDR, but the pictures still waiting for
+output were not flushed there. With a lower POC after the splice they
+were shown after the new pictures, or the new ones out of order.
+---
+ drivers/frame_provider/decoder/h265/vh265.c       | 12 ++++++------
+ drivers/frame_provider/decoder/h265_fb/vh265_fb.c |  6 +++---
+ 2 files changed, 9 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/frame_provider/decoder/h265/vh265.c b/drivers/frame_provider/decoder/h265/vh265.c
+index 4079e04b8..a09248220 100644
+--- a/drivers/frame_provider/decoder/h265/vh265.c
++++ b/drivers/frame_provider/decoder/h265/vh265.c
+@@ -7209,9 +7209,9 @@ static inline void hevc_pre_pic(struct hevc_state_s *hevc,
+ 		hevc->decoded_poc = INVALID_POC;
+ 	}
+ #endif
+-	if (hevc->m_nalUnitType != NAL_UNIT_CODED_SLICE_IDR
+-			&& hevc->m_nalUnitType !=
+-			NAL_UNIT_CODED_SLICE_IDR_N_LP && hevc->res_change != true) {
++	if ((hevc->m_nalUnitType < NAL_UNIT_CODED_SLICE_BLA
++			|| hevc->m_nalUnitType >
++			NAL_UNIT_CODED_SLICE_IDR_N_LP) && hevc->res_change != true) {
+ 
+ 		pic = get_pic_by_POC(hevc, decoded_poc);
+ 		if (pic && (pic->POC != INVALID_POC)) {
+@@ -7261,9 +7261,9 @@ static inline void hevc_pre_pic(struct hevc_state_s *hevc,
+ 		}
+ 	} else {
+ 		if (get_dbg_flag(hevc) & H265_DEBUG_BUFMGR) {
+-			if (hevc->m_nalUnitType == NAL_UNIT_CODED_SLICE_IDR
+-				|| hevc->m_nalUnitType ==NAL_UNIT_CODED_SLICE_IDR_N_LP)
+-				hevc_print(hevc, H265_DEBUG_BUFMGR, "[BM] current pic is IDR, ");
++			if (hevc->m_nalUnitType >= NAL_UNIT_CODED_SLICE_BLA
++				&& hevc->m_nalUnitType <= NAL_UNIT_CODED_SLICE_IDR_N_LP)
++				hevc_print(hevc, H265_DEBUG_BUFMGR, "[BM] current pic is IDR or BLA, ");
+ 			else
+ 				hevc_print(hevc, H265_DEBUG_BUFMGR, "[BM] res change, ");
+ 			hevc_print(hevc, H265_DEBUG_BUFMGR, "clear referenced flag of all buffers\n");
+diff --git a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+index 126b63877..49ee6d134 100644
+--- a/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
++++ b/drivers/frame_provider/decoder/h265_fb/vh265_fb.c
+@@ -7830,8 +7830,8 @@ static inline void hevc_pre_pic(struct hevc_state_s *hevc,
+ 		hevc->decoded_poc = INVALID_POC;
+ 	}
+ #endif
+-	if (hevc->m_nalUnitType != NAL_UNIT_CODED_SLICE_IDR
+-			&& hevc->m_nalUnitType !=
++	if (hevc->m_nalUnitType < NAL_UNIT_CODED_SLICE_BLA
++			|| hevc->m_nalUnitType >
+ 			NAL_UNIT_CODED_SLICE_IDR_N_LP) {
+ 
+ 		pic = get_pic_by_POC(hevc, decoded_poc);
+@@ -7881,7 +7881,7 @@ static inline void hevc_pre_pic(struct hevc_state_s *hevc,
+ 		}
+ 	} else {
+ 		if (get_dbg_flag(hevc) & H265_DEBUG_BUFMGR) {
+-			hevc_print(hevc, H265_DEBUG_BUFMGR, "[BM] current pic is IDR, ");
++			hevc_print(hevc, H265_DEBUG_BUFMGR, "[BM] current pic is IDR or BLA, ");
+ 			hevc_print(hevc, H265_DEBUG_BUFMGR, "clear referenced flag of all buffers\n");
+ 		}
+ 		if (get_dbg_flag(hevc) & H265_DEBUG_BUFMGR_MORE)
