@@ -119,3 +119,13 @@ drivers/frame_provider/decoder/vc1/vvc1.c:#include "../utils/config_parser.h":1
 drivers/frame_provider/decoder/vc1/vvc1.c:"parm_vc1_progressive",:1
 drivers/frame_provider/decoder/vc1/vvc1.c:vc1_progressive = vc1_validated_on && vc1_progressive_cfg;:1
 drivers/frame_provider/decoder/vc1/vvc1.c:((reg & INTERLACE_FLAG) && !vc1_progressive) ? 1 : 0;:1
+# 0017: the EL takes the BL key only when the POCs agree; a stream whose EL rides ahead of its BL turns the keys off for the session
+drivers/frame_provider/decoder/h265/vh265.c:static void dv_au_key_off(struct hevc_state_s *hevc_ba,:1
+drivers/frame_provider/decoder/h265/vh265.c:module_param(dv_key_unaligned_count, uint, 0444);:1
+drivers/frame_provider/decoder/h265/vh265.c:if (hevc_ba->cur_pic->POC == hevc->curr_POC) {:1
+drivers/frame_provider/decoder/h265/vh265.c:} else if (hevc_ba->dv_key_matched < DV_KEY_PROBATION ||:1
+drivers/frame_provider/decoder/h265/vh265.c:++hevc_ba->dv_key_mismatch >= DV_KEY_MISMATCH_MAX) {:1
+drivers/frame_provider/decoder/h265/vh265.c:dv_au_key_off(hevc_ba, hevc);:1
+# probation restarts with each BL epoch; the 0014 return guard plus the post_video_frame override
+drivers/frame_provider/decoder/h265/vh265.c:hevc->dv_key_matched = 0;:1
+drivers/frame_provider/decoder/h265/vh265.c:if (!hevc->dv_key_on):2
