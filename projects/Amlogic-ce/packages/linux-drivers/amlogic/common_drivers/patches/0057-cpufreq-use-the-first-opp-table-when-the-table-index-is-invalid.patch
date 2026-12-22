@@ -1,0 +1,76 @@
+From 35b78813d15f5aa6f612738d10928567cde44661 Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Mon, 21 Dec 2026 19:44:37 +0100
+Subject: [PATCH] cpufreq: use the first opp table when the table index is
+ invalid
+
+The DVFS table index from BL31 can be out of range, for example -1
+on a box whose BL31 does not support the call. With several opp
+tables the OPP core then finds none. cpufreq does not come up for
+that cluster and its CPUs stay at the boot frequency.
+---
+ drivers/cpufreq/aml_cpufreq_v2.c | 16 ++++++++++++++--
+ drivers/cpufreq/meson-cpufreq.c  |  8 +++++++-
+ 2 files changed, 21 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/cpufreq/aml_cpufreq_v2.c b/drivers/cpufreq/aml_cpufreq_v2.c
+index 32c1ed0c4..1e9ffca9f 100644
+--- a/drivers/cpufreq/aml_cpufreq_v2.c
++++ b/drivers/cpufreq/aml_cpufreq_v2.c
+@@ -313,16 +313,28 @@ static bool aml_setup_opptable(struct cluster_data *data)
+ 	struct opp_table *opptable;
+ 	struct dev_pm_opp *opp;
+ 	bool ret = false;
+-	int table_index = 0, i = 0, cpu;
++	int table_index = 0, tables = 0, i = 0, cpu;
+ 	u32 rate, rate1, volt;
+ 	char dsutable_name[20] = {0};
+ 	int dsuopp_len;
+ 
+ 	np = data->np;
+ 	data->pdvfs_enabled = of_property_read_bool(np, "pdvfs_enabled");
+-	if (data->pdvfs_enabled)
++	if (data->pdvfs_enabled) {
+ 		table_index = get_cpufreq_table_index(GET_DVFS_TABLE_INDEX,
+ 					      data->clusterid, 0, 0);
++		for_each_cpu(cpu, data->cpus) {
++			tables = of_count_phandle_with_args(get_cpu_device(cpu)->of_node,
++							    "operating-points-v2", NULL);
++			if (tables > 0)
++				break;
++		}
++		if (tables > 1 && (table_index < 0 || table_index >= tables)) {
++			pr_warn("%s: cluster %d: invalid table_index %d, using 0\n",
++				__func__, data->clusterid, table_index);
++			table_index = 0;
++		}
++	}
+ 	data->table_index = table_index;
+ 
+ 	/*one of the cluster cpus may be removed from device tree for isolation,
+diff --git a/drivers/cpufreq/meson-cpufreq.c b/drivers/cpufreq/meson-cpufreq.c
+index a9e427c9c..cfb9bb9c5 100644
+--- a/drivers/cpufreq/meson-cpufreq.c
++++ b/drivers/cpufreq/meson-cpufreq.c
+@@ -582,7 +582,7 @@ static inline u32 get_table_one_below(struct cpufreq_frequency_table *table, u32
+ 
+ int choose_cpufreq_tables_index(const struct device_node *np, u32 cur_cluster)
+ {
+-	int ret = 0;
++	int ret = 0, tables;
+ 
+ 	cpufreq_tables_supply[cur_cluster] = of_property_read_bool(np,
+ 						      "multi_tables_available");
+@@ -591,6 +591,12 @@ int choose_cpufreq_tables_index(const struct device_node *np, u32 cur_cluster)
+ 		ret = get_cpufreq_table_index(GET_DVFS_TABLE_INDEX,
+ 					      cur_cluster, 0, 0);
+ 		pr_debug("%s:clusterid: %u tables_index %u\n", __func__, cur_cluster, ret);
++		tables = of_count_phandle_with_args(np, "operating-points-v2", NULL);
++		if (tables > 1 && (ret < 0 || ret >= tables)) {
++			pr_warn("%s: cluster %u: invalid tables_index %d, using 0\n",
++				__func__, cur_cluster, ret);
++			ret = 0;
++		}
+ 	}
+ 	opp_table_index[cur_cluster] = ret;
+ 	return ret;

@@ -413,3 +413,8 @@ drivers/media/enhancement/amdolby_vision/dv_source_transport.h:return READ_ONCE(
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:(is_aml_sc2() && is_meson_sc2_cpu()) ||:1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:(is_aml_s6() && is_meson_s6_cpu()) ||:1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:want = display_led && (READ_ONCE(xbmc_dv_offset_fix) || film);:1
+# 0053-0057: upstream fixes after our pin
+drivers/media/vout/hdmitx20/hw/hw_g12a.c:case 3240000::1
+drivers/net/ethernet/stmicro/stmmac/stmmac_main.c:priv->phylink_config.mac_managed_pm = true;:1
+drivers/memory_ext/aml_cma.c:global_zone_page_state(NR_FREE_PAGES) / 2):1
+drivers/media/common/ge2d/ge2d_wq.c:pitem->cmd.hang_flag = 0;:1

@@ -1,0 +1,31 @@
+From 5c04018ac644291aa0a1a91bae2822f203642e78 Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Sun, 20 Dec 2026 21:38:39 +0100
+Subject: [PATCH] mm: let low priority tasks use cma when it holds most free
+ memory
+
+Tasks with a positive nice value never get CMA pages. On boxes with a
+large CMA pool the normal memory runs out first. Kodi then gets killed
+by the OOM killer from one of its nice 1 worker threads, while most of
+the free memory is still CMA. Mainline uses CMA for any movable
+allocation once more than half of the free memory is CMA.
+---
+ drivers/memory_ext/aml_cma.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/memory_ext/aml_cma.c b/drivers/memory_ext/aml_cma.c
+index 53e96ad92..2af783cd0 100644
+--- a/drivers/memory_ext/aml_cma.c
++++ b/drivers/memory_ext/aml_cma.c
+@@ -331,7 +331,10 @@ bool can_use_cma(gfp_t gfp_flags)
+ 	if (cma_alloc_ref())
+ 		return false;
+ 
+-	if (task_nice(current) > 0)
++	/* mainline threshold: allow cma once it holds most free memory */
++	if (task_nice(current) > 0 &&
++	    global_zone_page_state(NR_FREE_CMA_PAGES) <=
++	    global_zone_page_state(NR_FREE_PAGES) / 2)
+ 		return false;
+ 
+ 	return true;

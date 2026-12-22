@@ -1,0 +1,166 @@
+From add0504a85d2fcd71917fb8488f321004aae489f Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Mon, 14 Dec 2026 08:42:44 +0100
+Subject: [PATCH] hdmitx20: output the 576 line modes at 50.00Hz
+
+576p50 and 576i50 share the pll rate of the 480 line modes. That rate
+is 0.1% high so the 480 line modes reach 60Hz. The fractional rate is
+never applied to 50Hz modes, so they run at 50.05Hz and 50fps video
+repeats a frame about every 20 seconds.
+---
+ drivers/media/vout/hdmitx20/hw/hw_clk.c  | 30 +++++++++++++++++-------
+ drivers/media/vout/hdmitx20/hw/hw_g12a.c | 24 +++++++++++++++++++
+ drivers/media/vout/hdmitx20/hw/hw_sc2.c  | 24 +++++++++++++++++++
+ 3 files changed, 69 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/media/vout/hdmitx20/hw/hw_clk.c b/drivers/media/vout/hdmitx20/hw/hw_clk.c
+index 34fa671dd..5c381de5a 100644
+--- a/drivers/media/vout/hdmitx20/hw/hw_clk.c
++++ b/drivers/media/vout/hdmitx20/hw/hw_clk.c
+@@ -613,13 +613,17 @@ static void set_enci_div(struct hdmitx20_hw *tx_hw, unsigned int div)
+  */
+ static struct hw_enc_clk_val_group setting_enc_clk_val_24[] = {
+ 	{{HDMI_7_720x480i60_16x9, HDMI_6_720x480i60_4x3,
+-	  HDMI_22_720x576i50_16x9, HDMI_21_720x576i50_4x3,
+ 	  HDMI_VIC_END},
+ 		4324320, 4, 4, 1, VID_PLL_DIV_5, 1, 2, -1, 2},
+-	{{HDMI_18_720x576p50_16x9, HDMI_17_720x576p50_4x3,
+-	  HDMI_3_720x480p60_16x9, HDMI_2_720x480p60_4x3,
++	{{HDMI_22_720x576i50_16x9, HDMI_21_720x576i50_4x3,
++	  HDMI_VIC_END},
++		4320000, 4, 4, 1, VID_PLL_DIV_5, 1, 2, -1, 2},
++	{{HDMI_3_720x480p60_16x9, HDMI_2_720x480p60_4x3,
+ 	  HDMI_VIC_END},
+ 		4324320, 4, 4, 1, VID_PLL_DIV_5, 1, 2, 2, -1},
++	{{HDMI_18_720x576p50_16x9, HDMI_17_720x576p50_4x3,
++	  HDMI_VIC_END},
++		4320000, 4, 4, 1, VID_PLL_DIV_5, 1, 2, 2, -1},
+ 	{{HDMI_19_1280x720p50_16x9,
+ 	  HDMI_4_1280x720p60_16x9,
+ 	  HDMI_VIC_END},
+@@ -750,13 +754,17 @@ static struct hw_enc_clk_val_group setting_enc_clk_val_420_24[] = {
+ /* For colordepth 10bits */
+ static struct hw_enc_clk_val_group setting_enc_clk_val_30[] = {
+ 	{{HDMI_7_720x480i60_16x9, HDMI_6_720x480i60_4x3,
+-	  HDMI_22_720x576i50_16x9, HDMI_21_720x576i50_4x3,
+ 	  HDMI_VIC_END},
+ 		5405400, 4, 4, 1, VID_PLL_DIV_6p25, 1, 2, -1, 2},
+-	{{HDMI_18_720x576p50_16x9, HDMI_17_720x576p50_4x3,
+-	  HDMI_3_720x480p60_16x9, HDMI_2_720x480p60_4x3,
++	{{HDMI_22_720x576i50_16x9, HDMI_21_720x576i50_4x3,
++	  HDMI_VIC_END},
++		5400000, 4, 4, 1, VID_PLL_DIV_6p25, 1, 2, -1, 2},
++	{{HDMI_3_720x480p60_16x9, HDMI_2_720x480p60_4x3,
+ 	  HDMI_VIC_END},
+ 		5405400, 4, 4, 1, VID_PLL_DIV_6p25, 1, 2, 2, -1},
++	{{HDMI_18_720x576p50_16x9, HDMI_17_720x576p50_4x3,
++	  HDMI_VIC_END},
++		5400000, 4, 4, 1, VID_PLL_DIV_6p25, 1, 2, 2, -1},
+ 	{{HDMI_19_1280x720p50_16x9,
+ 	  HDMI_4_1280x720p60_16x9,
+ 	  HDMI_VIC_END},
+@@ -803,13 +811,17 @@ static struct hw_enc_clk_val_group setting_enc_clk_val_30[] = {
+ /* For colordepth 12bits */
+ static struct hw_enc_clk_val_group setting_enc_clk_val_36[] = {
+ 	{{HDMI_7_720x480i60_16x9, HDMI_6_720x480i60_4x3,
+-	  HDMI_22_720x576i50_16x9, HDMI_21_720x576i50_4x3,
+ 	  HDMI_VIC_END},
+ 		3243240, 2, 4, 1, VID_PLL_DIV_7p5, 1, 2, -1, 2},
+-	{{HDMI_18_720x576p50_16x9, HDMI_17_720x576p50_4x3,
+-	  HDMI_3_720x480p60_16x9, HDMI_2_720x480p60_4x3,
++	{{HDMI_22_720x576i50_16x9, HDMI_21_720x576i50_4x3,
++	  HDMI_VIC_END},
++		3240000, 2, 4, 1, VID_PLL_DIV_7p5, 1, 2, -1, 2},
++	{{HDMI_3_720x480p60_16x9, HDMI_2_720x480p60_4x3,
+ 	  HDMI_VIC_END},
+ 		3243240, 2, 4, 1, VID_PLL_DIV_7p5, 1, 2, 2, -1},
++	{{HDMI_18_720x576p50_16x9, HDMI_17_720x576p50_4x3,
++	  HDMI_VIC_END},
++		3240000, 2, 4, 1, VID_PLL_DIV_7p5, 1, 2, 2, -1},
+ 	{{HDMI_19_1280x720p50_16x9,
+ 	  HDMI_4_1280x720p60_16x9,
+ 	  HDMI_VIC_END},
+diff --git a/drivers/media/vout/hdmitx20/hw/hw_g12a.c b/drivers/media/vout/hdmitx20/hw/hw_g12a.c
+index d98f4258f..110ec6941 100644
+--- a/drivers/media/vout/hdmitx20/hw/hw_g12a.c
++++ b/drivers/media/vout/hdmitx20/hw/hw_g12a.c
+@@ -273,6 +273,18 @@ void set_g12a_hpll_clk_out(unsigned int frac_rate, unsigned int clk)
+ 		WAIT_FOR_PLL_LOCKED(P_HHI_HDMI_PLL_CNTL0);
+ 		HDMITX_INFO("HPLL: 0x%x\n", hd_read_reg(P_HHI_HDMI_PLL_CNTL0));
+ 		break;
++	case 5400000:
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL0, 0x3b0004e1);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL1, 0x00000000);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL2, 0x00000000);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL3, 0x0a691c00);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL4, 0x33771290);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL5, 0x39270000);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL6, 0x50540000);
++		hd_set_reg_bits(P_HHI_HDMI_PLL_CNTL0, 0x0, 29, 1);
++		WAIT_FOR_PLL_LOCKED(P_HHI_HDMI_PLL_CNTL0);
++		HDMITX_INFO("HPLL: 0x%x\n", hd_read_reg(P_HHI_HDMI_PLL_CNTL0));
++		break;
+ 	case 5200000:
+ 		hd_write_reg(P_HHI_HDMI_PLL_CNTL0, 0x3b0004d8);
+ 		hd_write_reg(P_HHI_HDMI_PLL_CNTL1, 0x00015555);
+@@ -420,6 +432,18 @@ void set_g12a_hpll_clk_out(unsigned int frac_rate, unsigned int clk)
+ 		WAIT_FOR_PLL_LOCKED(P_HHI_HDMI_PLL_CNTL0);
+ 		HDMITX_INFO("HPLL: 0x%x\n", hd_read_reg(P_HHI_HDMI_PLL_CNTL0));
+ 		break;
++	case 3240000:
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL0, 0x3b000487);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL1, 0x00000000);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL2, 0x00000000);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL3, 0x0a691c00);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL4, 0x33771290);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL5, 0x39270000);
++		hd_write_reg(P_HHI_HDMI_PLL_CNTL6, 0x50540000);
++		hd_set_reg_bits(P_HHI_HDMI_PLL_CNTL0, 0x0, 29, 1);
++		WAIT_FOR_PLL_LOCKED(P_HHI_HDMI_PLL_CNTL0);
++		HDMITX_INFO("HPLL: 0x%x\n", hd_read_reg(P_HHI_HDMI_PLL_CNTL0));
++		break;
+ 	case 3200000:
+ 		hd_write_reg(P_HHI_HDMI_PLL_CNTL0, 0x3b000485);
+ 		hd_write_reg(P_HHI_HDMI_PLL_CNTL1, 0x0000aaab);
+diff --git a/drivers/media/vout/hdmitx20/hw/hw_sc2.c b/drivers/media/vout/hdmitx20/hw/hw_sc2.c
+index 4e9dc6068..a8f155ade 100644
+--- a/drivers/media/vout/hdmitx20/hw/hw_sc2.c
++++ b/drivers/media/vout/hdmitx20/hw/hw_sc2.c
+@@ -189,6 +189,18 @@ void set_sc2_hpll_clk_out(unsigned int frac_rate, unsigned int clk)
+ 		WAIT_FOR_PLL_LOCKED(P_ANACTRL_HDMIPLL_CTRL0);
+ 		HDMITX_DEBUG("HPLL: 0x%x\n", hd_read_reg(P_ANACTRL_HDMIPLL_CTRL0));
+ 		break;
++	case 5400000:
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL0, 0x3b0004e1);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL1, 0x00000000);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL2, 0x00000000);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL3, 0x4a691c00);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL4, 0x33771290);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL5, 0x39270008);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL6, 0x50540000);
++		hd_set_reg_bits(P_ANACTRL_HDMIPLL_CTRL0, 0x0, 29, 1);
++		WAIT_FOR_PLL_LOCKED(P_ANACTRL_HDMIPLL_CTRL0);
++		HDMITX_DEBUG("HPLL: 0x%x\n", hd_read_reg(P_ANACTRL_HDMIPLL_CTRL0));
++		break;
+ 	case 5200000:
+ 		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL0, 0x3b0004d8);
+ 		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL1, 0x00015555);
+@@ -336,6 +348,18 @@ void set_sc2_hpll_clk_out(unsigned int frac_rate, unsigned int clk)
+ 		WAIT_FOR_PLL_LOCKED(P_ANACTRL_HDMIPLL_CTRL0);
+ 		HDMITX_DEBUG("HPLL: 0x%x\n", hd_read_reg(P_ANACTRL_HDMIPLL_CTRL0));
+ 		break;
++	case 3240000:
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL0, 0x3b000487);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL1, 0x00000000);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL2, 0x00000000);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL3, 0x4a691c00);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL4, 0x33771290);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL5, 0x39270008);
++		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL6, 0x50540000);
++		hd_set_reg_bits(P_ANACTRL_HDMIPLL_CTRL0, 0x0, 29, 1);
++		WAIT_FOR_PLL_LOCKED(P_ANACTRL_HDMIPLL_CTRL0);
++		HDMITX_DEBUG("HPLL: 0x%x\n", hd_read_reg(P_ANACTRL_HDMIPLL_CTRL0));
++		break;
+ 	case 3200000:
+ 		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL0, 0x3b000485);
+ 		hd_write_reg(P_ANACTRL_HDMIPLL_CTRL1, 0x0000aaab);

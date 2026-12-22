@@ -1,0 +1,25 @@
+From 083e495c0cd140f7ca871c7cd8f92be8022ae7b7 Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Sat, 12 Dec 2026 22:04:39 +0100
+Subject: [PATCH] stmmac: let the mac driver handle phy suspend and resume
+
+The mdio bus marks the phy interrupt as suspended before the mac is
+suspended. The internal phy then raises an interrupt when the mac
+driver stops the link. The ethernet device may wake the system, so the
+kernel takes it for a wake event and aborts the suspend.
+---
+ drivers/net/ethernet/stmicro/stmmac/stmmac_main.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c b/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
+index 6f365cf7b..6bc167790 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
++++ b/drivers/net/ethernet/stmicro/stmmac/stmmac_main.c
+@@ -1341,6 +1341,7 @@ static int stmmac_phy_setup(struct stmmac_priv *priv)
+ 
+ 	priv->phylink_config.dev = &priv->dev->dev;
+ 	priv->phylink_config.type = PHYLINK_NETDEV;
++	priv->phylink_config.mac_managed_pm = true;
+ 	priv->phylink_config.pcs_poll = true;
+ 	if (priv->plat->mdio_bus_data)
+ 		priv->phylink_config.ovr_an_inband =

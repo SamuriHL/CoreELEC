@@ -1,0 +1,26 @@
+From 5bfc3efeb9eedc7371da9838279d5fa735fc7237 Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Sun, 20 Dec 2026 10:39:45 +0100
+Subject: [PATCH] ge2d: enable the scaler hang workaround
+
+The scaler hangs when a frame is shrunk a lot in both directions.
+The job then ends in a ge2d timeout and no picture is written.
+The hardware has a workaround for this, but every job turns it off.
+Hyperion runs into it with small grabbing sizes like 32x32.
+---
+ drivers/media/common/ge2d/ge2d_wq.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/media/common/ge2d/ge2d_wq.c b/drivers/media/common/ge2d/ge2d_wq.c
+index 79ba7caf2..245581658 100644
+--- a/drivers/media/common/ge2d/ge2d_wq.c
++++ b/drivers/media/common/ge2d/ge2d_wq.c
+@@ -702,7 +702,7 @@ static void ge2d_process_cmd(struct ge2d_queue_item_s *pitem,
+ 		mask = mask << 1;
+ 	}
+ 
+-	pitem->cmd.hang_flag = 1;
++	pitem->cmd.hang_flag = 0;
+ 	ge2d_set_cmd(&pitem->cmd, reg_mask);/* set START_FLAG in this func. */
+ 
+ 	if (is_queue_item) {
