@@ -253,3 +253,5 @@ src/libbluray/bluray.c:SEEK_AT_LANDING);:4
 src/libbluray/bluray.c:bd->title->mark_list.mark[mark].title_time);:1
 src/libbluray/bluray.c:bd->title->chap_list.mark[chapter].title_time);:1
 src/libbluray/bluray.c:_seek_internal(bd, clip, out_pkt, clip_pkt, clip->title_time);:1
+# 60 (Java): both media clocks stand still at rate zero
+src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:return new Time(getMediaNanoseconds());:1
