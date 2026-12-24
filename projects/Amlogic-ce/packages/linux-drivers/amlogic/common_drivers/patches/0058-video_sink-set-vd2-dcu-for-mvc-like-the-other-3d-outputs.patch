@@ -1,0 +1,30 @@
+From 970f53eb8faa09a65088fb2b330caa9c516318d1 Mon Sep 17 00:00:00 2001
+From: matthane <matthan.evans@icloud.com>
+Date: Thu, 10 Dec 2026 13:16:43 -0600
+Subject: [PATCH] video_sink: set vd2 dcu for MVC like the other 3d outputs
+
+After a Dolby Vision FEL title, the MVC right eye shows green on T7
+and S6. The MVC right eye on vd2 only gets the dcu writes that
+vd1_set_dcu mirrors, not the selects vdx_set_dcu sets from the frame
+type. The afbc select the FEL enhancement layer left on vd2 stays.
+---
+ drivers/media/video_sink/video_func.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/media/video_sink/video_func.c b/drivers/media/video_sink/video_func.c
+index f0d4822d6..b82afd8ce 100644
+--- a/drivers/media/video_sink/video_func.c
++++ b/drivers/media/video_sink/video_func.c
+@@ -1758,7 +1758,8 @@ s32 primary_render_frame(struct video_layer_s *layer,
+ #endif
+ 
+ #ifdef TV_3D_FUNCTION_OPEN
+-		if ((last_mode_3d || is_3d_fp_output(process_3d_type)) &&
++		if (((dispbuf->type & VIDTYPE_MVC) ||
++		     last_mode_3d || is_3d_fp_output(process_3d_type)) &&
+ 		    (layer->new_vpp_setting ||
+ 		     afbc_need_reset))
+ 			vd_set_dcu
+-- 
+2.43.0
+
