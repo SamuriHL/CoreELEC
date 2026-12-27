@@ -1,0 +1,180 @@
+From ff57e7eb452af3a51cabc8e11b2bf755fe5442f3 Mon Sep 17 00:00:00 2001
+From: matthane <matthan.evans@icloud.com>
+Date: Fri, 25 Dec 2026 09:31:28 -0600
+Subject: [PATCH] video_sink: keep the el of a kept Dolby Vision picture
+
+Blackout policy 0 keeps the last picture when the decoder goes away.
+An unreg still turns VD2 off and drops the enhancement layer. Core1
+keeps composing with its EL input enabled, so a P7 FEL seek shows black
+instead of the last picture.
+---
+ drivers/media/video_sink/video.c               | 17 +++++++++++++++--
+ drivers/media/video_sink/video_func.c          | 18 +++++++++++++++++-
+ drivers/media/video_sink/video_hw.c            |  5 +++++
+ drivers/media/video_sink/video_keeper.c        | 10 ++++++++++
+ drivers/media/video_sink/video_priv.h          |  1 +
+ .../amlogic/media/video_sink/video_keeper.h    |  1 +
+ 6 files changed, 49 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/media/video_sink/video.c b/drivers/media/video_sink/video.c
+index 474e140dc..33ea22697 100644
+--- a/drivers/media/video_sink/video.c
++++ b/drivers/media/video_sink/video.c
+@@ -1031,6 +1031,7 @@ static void video_vf_unreg_provider(void)
+ 	bool layer1_used = false;
+ 	bool layer2_used = false;
+ 	bool layer3_used = false;
++	bool keep_el = false;
+ 
+ 	struct vframe_s *el_vf = NULL;
+ 	int keeped = 0, ret = 0;
+@@ -1137,7 +1138,10 @@ static void video_vf_unreg_provider(void)
+ 		cur_dispbuf[0]->video_angle = 0;
+ 	}
+ 
+-	if (cur_dispbuf2)
++	if (is_amdv_enable() && is_amdv_on() && cur_dispbuf2 &&
++	    vd_layer[0].enabled && !(blackout[0] | force_blackout))
++		keep_el = true;
++	if (cur_dispbuf2 && !keep_el)
+ 		need_disable_vd[1] = true;
+ 	if (is_amdv_enable()) {
+ 		if (cur_dispbuf2 == &vf_local2) {
+@@ -1146,7 +1150,8 @@ static void video_vf_unreg_provider(void)
+ 			vf_local2 = *cur_dispbuf2;
+ 			el_vf = &vf_local2;
+ 		}
+-		cur_dispbuf2 = NULL;
++		/* the composer of a kept dv frame still needs its el on vd2 */
++		cur_dispbuf2 = keep_el ? &vf_local2 : NULL;
+ 	}
+ 	if (trickmode_fffb) {
+ 		atomic_set(&trickmode_framedone, 0);
+@@ -1232,6 +1237,14 @@ static void video_vf_unreg_provider(void)
+ 	if (cur_dispbuf[0])
+ 		keeped = vf_keep_current
+ 			(cur_dispbuf[0], el_vf);
++	if (keep_el && (keeped <= 0 || !video_keeper_el_kept(0))) {
++		spin_lock_irqsave(&lock, flags);
++		if (cur_dispbuf2 == &vf_local2) {
++			cur_dispbuf2 = NULL;
++			need_disable_vd[1] = true;
++		}
++		spin_unlock_irqrestore(&lock, flags);
++	}
+ 
+ 	pr_info("%s: vd1 used: %s, vd2 used: %s, vd3 used: %s, keep_ret:%d, black_out:%d, cur_dispbuf:%p\n",
+ 		__func__,
+diff --git a/drivers/media/video_sink/video_func.c b/drivers/media/video_sink/video_func.c
+index b82afd8ce..f49a660ce 100644
+--- a/drivers/media/video_sink/video_func.c
++++ b/drivers/media/video_sink/video_func.c
+@@ -603,6 +603,17 @@ int dvel_swap_frame(struct vframe_s *vf)
+ 	return ret;
+ }
+ 
++/* the el of a kept frame must not reach the vpp once vd2 bypasses core1 */
++bool drop_kept_el(void)
++{
++	if (cur_dispbuf2 != &vf_local2)
++		return false;
++	cur_dispbuf2 = NULL;
++	dvel_status = false;
++	safe_switch_videolayer(1, false, true);
++	return true;
++}
++
+ static void amdolby_vision_proc
+ 	(struct video_layer_s *layer_1,
+ 	 struct vpp_frame_par_s *cur_frame_par_1,
+@@ -801,6 +812,8 @@ static void amdolby_vision_proc
+ 		if (!is_aml_hw5())
+ 			amdv_update_setting(disp_vf_1);
+ 	}
++	if (!is_amdv_on())
++		drop_kept_el();
+ }
+ #endif
+ 
+@@ -1501,8 +1514,11 @@ void primary_swap_frame(struct video_layer_s *layer,
+ 		force_toggle = true;
+ 	}
+ 
++	if (cur_dispbuf2 == &vf_local2 && !is_local_vf(vf1))
++		cur_dispbuf2 = NULL;
+ 	if (is_amdv_enable())
+-		vf_with_el = has_enhanced_layer(vf);
++		vf_with_el = has_enhanced_layer(vf) ||
++			     cur_dispbuf2 == &vf_local2;
+ 
+ 	/* FIXME: need check the pre seq */
+ 	if (vf->early_process_fun) {
+diff --git a/drivers/media/video_sink/video_hw.c b/drivers/media/video_sink/video_hw.c
+index 5c8fccc56..0e5cdb218 100644
+--- a/drivers/media/video_sink/video_hw.c
++++ b/drivers/media/video_sink/video_hw.c
+@@ -4845,6 +4845,7 @@ static void vdx_scaler_setting(struct video_layer_s *layer, struct scaler_settin
+ 	}
+ }
+ 
++static void disable_vd2_blend(struct video_layer_s *layer);
+ static void disable_vd1_blend(struct video_layer_s *layer)
+ {
+ 	u32 misc_off;
+@@ -4891,6 +4892,10 @@ static void disable_vd1_blend(struct video_layer_s *layer)
+ 				(AMDV_PATH_CTRL + misc_off,
+ 				3, 0, 2);
+ 	}
++#ifdef CONFIG_AMLOGIC_MEDIA_ENHANCEMENT_DOLBYVISION
++	if (drop_kept_el())
++		disable_vd2_blend(&vd_layer[1]);
++#endif
+ 
+ 	/*auto disable sr when video off*/
+ 	if (!is_meson_txl_cpu() &&
+diff --git a/drivers/media/video_sink/video_keeper.c b/drivers/media/video_sink/video_keeper.c
+index e48cae24f..33bf6b49c 100644
+--- a/drivers/media/video_sink/video_keeper.c
++++ b/drivers/media/video_sink/video_keeper.c
+@@ -1175,6 +1175,16 @@ unsigned int vf_keep_current(struct vframe_s *cur_buf,
+ 	return ret;
+ }
+ 
++bool video_keeper_el_kept(u8 layer_id)
++{
++	bool ret;
++
++	mutex_lock(&video_keeper_mutex);
++	ret = keep_el_id[layer_id] > 0;
++	mutex_unlock(&video_keeper_mutex);
++	return ret;
++}
++
+ int video_keeper_init(void)
+ {
+ #ifdef CONFIG_AMLOGIC_MEDIA_GE2D
+diff --git a/drivers/media/video_sink/video_priv.h b/drivers/media/video_sink/video_priv.h
+index 9331771f1..ae2aa631a 100644
+--- a/drivers/media/video_sink/video_priv.h
++++ b/drivers/media/video_sink/video_priv.h
+@@ -918,6 +918,7 @@ s32 config_dvel_pps(struct video_layer_s *layer,
+ s32 config_dvel_blend(struct video_layer_s *layer,
+ 		      struct blend_setting_s *setting,
+ 		      struct vframe_s *dvel_vf);
++bool drop_kept_el(void);
+ #endif
+ 
+ #ifdef TV_3D_FUNCTION_OPEN
+diff --git a/include/linux/amlogic/media/video_sink/video_keeper.h b/include/linux/amlogic/media/video_sink/video_keeper.h
+index f38dea44e..39db3d848 100644
+--- a/include/linux/amlogic/media/video_sink/video_keeper.h
++++ b/include/linux/amlogic/media/video_sink/video_keeper.h
+@@ -20,4 +20,5 @@ unsigned int vf_keep_current_locked
+ 	(u8 layer_id,
+ 	struct vframe_s *cur_dispbuf,
+ 	struct vframe_s *cur_dispbuf_el);
++bool video_keeper_el_kept(u8 layer_id);
+ #endif
+-- 
+2.43.0
+
