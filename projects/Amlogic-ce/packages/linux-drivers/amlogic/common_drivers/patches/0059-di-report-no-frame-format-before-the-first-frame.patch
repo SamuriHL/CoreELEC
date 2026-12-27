@@ -1,0 +1,60 @@
+From: SamuriHL
+Subject: [PATCH] di: report no frame format before the first frame
+
+frame_format reads cur_prog_flag once the channel is up. The flag is 0
+until the first frame is taken in, so a progressive stream reads as
+"interlace" in between. Kodi then doubles its frame rate: 480p 29.97 on
+a T7 played at 59.94, depending on when it looked.
+
+Answer "null", as for a channel that is not up, until a frame set it.
+---
+--- a/drivers/media/di_multi/deinterlace.h
++++ b/drivers/media/di_multi/deinterlace.h
+@@ -559,6 +559,7 @@
+ 	int	cur_sig_fmt;
+ 	unsigned int orientation;
+ 	int	cur_prog_flag; /* 1 for progressive source */
++	bool	cur_prog_known; /* a frame has set cur_prog_flag */
+ /* valid only when prog_proc_type is 0, for
+  * progressive source: top field 1, bot field 0
+  */
+--- a/drivers/media/di_multi/deinterlace.c
++++ b/drivers/media/di_multi/deinterlace.c
+@@ -6070,6 +6070,7 @@
+ 
+ 			ppre->cur_prog_flag =
+ 				is_progressive(di_buf->vframe);
++			ppre->cur_prog_known = true;
+ 			if (ppre->cur_prog_flag) {
+ 				ppre->prog_proc_type = 0x10;
+ 				pch->sumx.need_local = 0;
+@@ -10805,6 +10806,7 @@
+ 	ppre->disable_req_flag = 0;
+ 	recovery_flag = 0;
+ 	ppre->cur_prog_flag = 0;
++	ppre->cur_prog_known = false;
+ 	ppre->is_bypass_fg	= 0;
+ 	cma_st = dip_cma_get_st(channel);
+ 	if ((cfgeq(MEM_FLAG, EDI_MEM_M_CMA)	||
+--- a/drivers/media/di_multi/dd_s4dw.c
++++ b/drivers/media/di_multi/dd_s4dw.c
+@@ -1366,6 +1366,7 @@
+ 		       sizeof(ppre->shrk_cfg));
+ 
+ 		ppre->cur_prog_flag = VFMT_IS_P(di_buf->vframe->type);
++		ppre->cur_prog_known = true;
+ //			is_progressive(di_buf->vframe);
+ 		if (ppre->cur_prog_flag) {
+ 			ppre->prog_proc_type = 0x10;
+--- a/drivers/media/di_multi/di_sys.c
++++ b/drivers/media/di_multi/di_sys.c
+@@ -3619,7 +3619,8 @@
+ 	unsigned int channel = get_current_channel();	/*debug only*/
+ 	struct di_pre_stru_s *ppre = get_pre_stru(channel);
+ 
+-	if (get_init_flag(channel))
++	/* until the first frame the flag is 0, which is no interlace */
++	if (get_init_flag(channel) && ppre->cur_prog_known)
+ 		ret += sprintf(buf + ret, "%s\n",
+ 			ppre->cur_prog_flag
+ 			? "progressive" : "interlace");
