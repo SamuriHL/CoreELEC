@@ -42,7 +42,8 @@ command_exists()
 
 single_stacktrace()
 {
-  GDB="systemd-run --quiet --collect --wait --pipe -p PrivateDevices=yes gdb"
+  # DefaultDependencies=no: systemd refuses a unit with them while the box shuts down
+  GDB="systemd-run --quiet --collect --wait --pipe -p PrivateDevices=yes -p DefaultDependencies=no gdb"
 
   # core filename is "core.*kodi.bin.*"
   find "${1}" -name 'core.*kodi.bin.*' | while read core; do
