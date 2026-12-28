@@ -426,3 +426,9 @@ drivers/media/vout/hdmitx_common/hdmitx_mode_set.c:tx_comm->csc_config_in_next_f
 drivers/net/ethernet/stmicro/stmmac/dwmac-meson8b.c:if (phy_interface_is_rgmii(phydev) && phydev->suspended):1
 drivers/net/phy/realtek.c:ret = phy_modify_paged(phydev, 0xd8a, 0x13, BIT(15), 0);:1
 arch/arm64/boot/dts/amlogic/coreelec_common.dtsi:/delete-property/ mdns_wkup;:1
+# 0066-0070: upstream CEC fixes after our pin
+drivers/media/cec/hdmi_ao_cec.c:if (cec_sel == CEC_B && cecb_wait_line_free()) {:1
+drivers/media/cec/hdmi_aocec_api.c:if (!cec_dev->pad_reg && cec_dev->plat_data->chip_id != CEC_CHIP_TM2 &&:1
+drivers/media/cec/hdmi_ao_cec.c:register_pm_notifier(&cec_pm_nb);:2
+drivers/media/cec/hdmi_ao_cec.c:static void cec_forget_selection(void):1
+drivers/media/cec/hdmi_aocec_api.c:/* GPIOH_3 on G12A, G12B and SM1 */:1

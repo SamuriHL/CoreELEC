@@ -1,0 +1,31 @@
+From d23e0d8054f57648e083c8e76008abe9cf9bfae0 Mon Sep 17 00:00:00 2001
+From: Tyler Feldstein <62386566+tylerfeldstein@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 17:08:16 -0500
+Subject: [PATCH] aocec: don't read the line without the pad registers
+
+mesont7c.dtsi has no "pad_reg" in the aocec node. read_pad_reg() returns 0 then,
+so the line always looked low, and each transmit would have waited a second and
+ended with CEC_FAIL_BUSY. Report the line as not known, as for the chips that
+get_pin_status() can't read: such a box sends without the wait, as before.
+---
+ drivers/media/cec/hdmi_aocec_api.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/media/cec/hdmi_aocec_api.c b/drivers/media/cec/hdmi_aocec_api.c
+index e7ae59575c..679931098e 100644
+--- a/drivers/media/cec/hdmi_aocec_api.c
++++ b/drivers/media/cec/hdmi_aocec_api.c
+@@ -2700,6 +2700,13 @@ inline unsigned int get_pin_status(void)
+ {
+ 	unsigned int reg;
+ 
++	/* Not every device tree has the pad registers (mesont7c.dtsi). TM2 and
++	 * TXHD2 don't need them.
++	 */
++	if (!cec_dev->pad_reg && cec_dev->plat_data->chip_id != CEC_CHIP_TM2 &&
++	    cec_dev->plat_data->chip_id != CEC_CHIP_TXHD2)
++		return 0xFF;
++
+ 	switch (cec_dev->plat_data->chip_id) {
+ 	case CEC_CHIP_SC2:
+ 	case CEC_CHIP_S4:

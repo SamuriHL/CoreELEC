@@ -1,0 +1,84 @@
+From 3f32cab48a93b9f01425203f65f74ba78ea15f99 Mon Sep 17 00:00:00 2001
+From: Tyler Feldstein <62386566+tylerfeldstein@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 11:39:57 -0500
+Subject: [PATCH] aocec: wait for the line before a transmit on CEC B
+
+The driver starts a transmit without looking at the line. If another device is
+in the middle of a frame, CEC B ends the transmit at once with an initiator
+error, and it can lose the frame it was receiving.
+
+Read the line before each try and start only when no frame is on it, as CEC 9
+in the HDMI specification asks. The controller still counts the signal free
+time by itself. The S6, S7 and S7D have the pin and the register of the S4.
+Chips whose line get_pin_status() can't read behave as before.
+---
+ drivers/media/cec/hdmi_ao_cec.c    | 34 ++++++++++++++++++++++++++++++
+ drivers/media/cec/hdmi_aocec_api.c |  3 +++
+ 2 files changed, 37 insertions(+)
+
+diff --git a/drivers/media/cec/hdmi_ao_cec.c b/drivers/media/cec/hdmi_ao_cec.c
+index 39eb4f12eb..79f16ef786 100644
+--- a/drivers/media/cec/hdmi_ao_cec.c
++++ b/drivers/media/cec/hdmi_ao_cec.c
+@@ -379,6 +379,35 @@ static bool check_physical_addr_valid(int timeout)
+ 	return true;
+ }
+ 
++/*
++ * A device makes sure that the line is inactive before it sends (HDMI 1.3,
++ * CEC 9). CEC B counts the signal free time after a frame by itself, but when it
++ * is started in the middle of a frame it fails at once, and it can lose the
++ * frame it was receiving, such as the <Standby> of the TV. So wait for the end
++ * of the frame: inside one the line is never high for longer than 2.4 ms.
++ * The readings are counted, not the time, as the task may be held up between two.
++ */
++#define CEC_LINE_FREE_READINGS	12
++#define CEC_LINE_FREE_TIMEOUT	1000	/* ms, a full frame takes 390 */
++
++static int cecb_wait_line_free(void)
++{
++	unsigned long end = jiffies + msecs_to_jiffies(CEC_LINE_FREE_TIMEOUT);
++	unsigned int level;
++	int high = 0;
++
++	while (high < CEC_LINE_FREE_READINGS) {
++		level = get_pin_status();
++		if (level == 0xff)	/* not known for this chip */
++			return 0;
++		high = level ? high + 1 : 0;
++		if (!level && time_after(jiffies, end))
++			return -EBUSY;
++		usleep_range(250, 350);
++	}
++	return 0;
++}
++
+ /* Return value: < 0: fail, > 0: success */
+ int cec_ll_tx(const unsigned char *msg, unsigned char len, unsigned char signal_free_time)
+ {
+@@ -450,6 +479,11 @@ int cec_ll_tx(const unsigned char *msg, unsigned char len, unsigned char signal_
+ 			return CEC_FAIL_BUSY;
+ 		}
+ 	}
++	if (cec_sel == CEC_B && cecb_wait_line_free()) {
++		CEC_ERR("bus conflict too long\n");
++		mutex_unlock(&cec_dev->cec_tx_mutex);
++		return CEC_FAIL_BUSY;
++	}
+ 	if (cec_sel == CEC_B)
+ 		ret = cecb_trigger_tx(msg, len, signal_free_time);
+ 	else
+diff --git a/drivers/media/cec/hdmi_aocec_api.c b/drivers/media/cec/hdmi_aocec_api.c
+index 59af78923a..e7ae59575c 100644
+--- a/drivers/media/cec/hdmi_aocec_api.c
++++ b/drivers/media/cec/hdmi_aocec_api.c
+@@ -2703,6 +2703,9 @@ inline unsigned int get_pin_status(void)
+ 	switch (cec_dev->plat_data->chip_id) {
+ 	case CEC_CHIP_SC2:
+ 	case CEC_CHIP_S4:
++	case CEC_CHIP_S6:
++	case CEC_CHIP_S7:
++	case CEC_CHIP_S7D:
+ 		/* GPIOH_3 */
+ 		reg = read_pad_reg(PADCTRL_GPIOH_I);
+ 		reg = (reg >> 3) & 0x1;

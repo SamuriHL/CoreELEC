@@ -1,0 +1,74 @@
+From 35c2ce449a1572af34490ec7a4e3dfbadb2715cc Mon Sep 17 00:00:00 2001
+From: Tyler Feldstein <62386566+tylerfeldstein@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 17:08:16 -0500
+Subject: [PATCH] aocec: forget the selection when a <Standby> follows it
+
+When no program reads CEC, a selection from the last seconds before a suspend
+calls the suspend off. It did so even if the TV had been switched off again in the
+meantime, and the box stayed on. Let a <Standby> clear the stored selection.
+
+Once the driver has agreed to the suspend this is too late, because the wakeup
+event ends it. Both messages are kept for the programs then, as before.
+---
+ drivers/media/cec/hdmi_ao_cec.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/drivers/media/cec/hdmi_ao_cec.c b/drivers/media/cec/hdmi_ao_cec.c
+index 8c90702860..dd065e830a 100644
+--- a/drivers/media/cec/hdmi_ao_cec.c
++++ b/drivers/media/cec/hdmi_ao_cec.c
+@@ -159,6 +159,8 @@ static struct notifier_block cec_pm_nb;
+ static bool cec_pm_transition;
+ /* the TV selected the box in that time */
+ static bool cec_selected_in_transition;
++/* the driver has agreed to the suspend; now only a wakeup event ends it */
++static bool cec_pm_prepared;
+ /* the last selection, and when it came. 0: a program has read it */
+ static unsigned char cec_selected_msg[MAX_MSG];
+ static unsigned char cec_selected_len;
+@@ -186,12 +188,29 @@ static bool cec_is_selection(const unsigned char *msg, unsigned int len)
+ 	return addr && addr == cec_config2_phyaddr(0, 0);
+ }
+ 
++/* Switched off after the selection: the box may sleep. Once the selection has
++ * called the suspend off this is too late. Both messages are kept for the
++ * programs then, and they go to sleep on the <Standby>.
++ */
++static void cec_forget_selection(void)
++{
++	cec_selected_unread = 0;
++	if (READ_ONCE(cec_selected_in_transition) && !READ_ONCE(cec_pm_prepared)) {
++		CEC_ERR("switched off again, going to sleep\n");
++		WRITE_ONCE(cec_selected_in_transition, false);
++	}
++}
++
+ /* The firmware wakes the box when the TV selects it, but it only listens once the
+  * kernel sleeps. Until then the message arrives here, and the suspend would go on
+  * with the TV showing the input of a sleeping box. So call the suspend off.
+  */
+ static void cec_check_selected(const unsigned char *msg, unsigned int len)
+ {
++	if (len == 2 && msg[1] == CEC_OC_STANDBY) {
++		cec_forget_selection();
++		return;
++	}
+ 	if (!cec_is_selection(msg, len))
+ 		return;
+ 	if (!READ_ONCE(cec_pm_transition)) {
+@@ -3282,6 +3301,7 @@ static int aml_cec_pm_prepare(struct device *dev)
+ 	/* pm_system_wakeup() has no effect before the programs are frozen: the
+ 	 * kernel clears it then. Selections from before that count as well.
+ 	 */
++	WRITE_ONCE(cec_pm_prepared, true);
+ 	if (READ_ONCE(cec_selected_in_transition))
+ 		return -EBUSY;
+ 	/*initial msg buffer*/
+@@ -3308,6 +3328,7 @@ static int cec_pm_notify(struct notifier_block *nb, unsigned long event,
+ 	switch (event) {
+ 	case PM_SUSPEND_PREPARE:
+ 		WRITE_ONCE(cec_selected_in_transition, false);
++		WRITE_ONCE(cec_pm_prepared, false);
+ 		WRITE_ONCE(cec_pm_transition, true);
+ 		/* selected after the player had stopped reading to sleep */
+ 		if (cec_selected_unread &&

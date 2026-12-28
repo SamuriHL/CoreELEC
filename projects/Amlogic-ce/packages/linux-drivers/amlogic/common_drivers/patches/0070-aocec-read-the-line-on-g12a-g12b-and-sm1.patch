@@ -1,0 +1,28 @@
+From 0cd0aa43f213e85b38ce0dbec75471e35419d6fc Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Mon, 28 Dec 2026 11:48:12 +0100
+Subject: [PATCH] aocec: read the line on G12A, G12B and SM1
+
+get_pin_status() does not know these chips, so a transmit does not wait
+for a free line there. When it starts in the middle of a frame it fails,
+and the frame being received can get lost.
+---
+ drivers/media/cec/hdmi_aocec_api.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/drivers/media/cec/hdmi_aocec_api.c b/drivers/media/cec/hdmi_aocec_api.c
+index 679931098e..f8311e06ab 100644
+--- a/drivers/media/cec/hdmi_aocec_api.c
++++ b/drivers/media/cec/hdmi_aocec_api.c
+@@ -2700,6 +2700,11 @@ inline unsigned int get_pin_status(void)
+ {
+ 	unsigned int reg;
+ 
++	/* GPIOH_3 on G12A, G12B and SM1 */
++	if (cec_dev->plat_data->line_reg == 1)
++		return (read_periphs(PREG_PAD_GPIO3_I) >>
++			cec_dev->plat_data->line_bit) & 0x1;
++
+ 	/* Not every device tree has the pad registers (mesont7c.dtsi). TM2 and
+ 	 * TXHD2 don't need them.
+ 	 */

@@ -1,0 +1,252 @@
+From 2fdc160b77970374ed2b6c6016a741b5c79b1195 Mon Sep 17 00:00:00 2001
+From: Tyler Feldstein <62386566+tylerfeldstein@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 13:15:30 -0500
+Subject: [PATCH] aocec: do not go to sleep when the TV selects the box in that
+ moment
+
+The power firmware wakes the box when the TV selects it, but it only listens
+once the kernel sleeps. Going to sleep takes a second, sometimes several. The
+driver still receives <Set Stream Path> in that time, but the suspend went on:
+the TV then showed the input of a sleeping box, until the user selected it
+again.
+
+Call the suspend off in that case. pm_system_wakeup() does that from the moment
+the programs are frozen; the kernel clears it at that point, so the driver also
+refuses in its prepare step. A player stops reading before it asks for the
+suspend; a selection from the seconds in between that nobody has read counts as
+well.
+
+The programs are frozen at that point and the driver only holds one message for
+them, so keep the selection and what follows it, as is done after a wake. The TV
+gets its <Active Source> then (CEC 13.2).
+---
+ drivers/media/cec/hdmi_ao_cec.c | 139 +++++++++++++++++++++++++++++++-
+ 1 file changed, 135 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/media/cec/hdmi_ao_cec.c b/drivers/media/cec/hdmi_ao_cec.c
+index 79f16ef786..8c90702860 100644
+--- a/drivers/media/cec/hdmi_ao_cec.c
++++ b/drivers/media/cec/hdmi_ao_cec.c
+@@ -39,6 +39,7 @@
+ #include <linux/notifier.h>
+ #include <linux/random.h>
+ #include <linux/pm_wakeup.h>
++#include <linux/suspend.h>
+ #include <linux/pm_wakeirq.h>
+ #include <linux/pm.h>
+ #include <linux/poll.h>
+@@ -152,6 +153,74 @@ static int cecb_pick_msg(unsigned char *msg, unsigned char *out_len)
+ 	return 0;
+ }
+ 
++#ifdef CONFIG_PM
++static struct notifier_block cec_pm_nb;
++/* from the start of a suspend until the system is up again */
++static bool cec_pm_transition;
++/* the TV selected the box in that time */
++static bool cec_selected_in_transition;
++/* the last selection, and when it came. 0: a program has read it */
++static unsigned char cec_selected_msg[MAX_MSG];
++static unsigned char cec_selected_len;
++static ktime_t cec_selected_unread;
++/* A player stops reading, then asks for the suspend. A selection from the time in
++ * between is not older than this.
++ */
++#define CEC_SUSPEND_REQUEST_MS	5000
++
++/* A TV selects a source with <Set Stream Path>, and tells of a change of its own
++ * input with <Routing Change> directly before.
++ */
++static bool cec_is_selection(const unsigned char *msg, unsigned int len)
++{
++	unsigned int addr;
++
++	if (cec_dev->dev_type == CEC_TV_ADDR)
++		return false;
++	if (len == 4 && msg[1] == CEC_OC_SET_STREAM_PATH)
++		addr = (msg[2] << 8) | msg[3];
++	else if (len == 6 && msg[1] == CEC_OC_ROUTING_CHANGE && !(msg[0] >> 4))
++		addr = (msg[4] << 8) | msg[5];
++	else
++		return false;
++	return addr && addr == cec_config2_phyaddr(0, 0);
++}
++
++/* The firmware wakes the box when the TV selects it, but it only listens once the
++ * kernel sleeps. Until then the message arrives here, and the suspend would go on
++ * with the TV showing the input of a sleeping box. So call the suspend off.
++ */
++static void cec_check_selected(const unsigned char *msg, unsigned int len)
++{
++	if (!cec_is_selection(msg, len))
++		return;
++	if (!READ_ONCE(cec_pm_transition)) {
++		memcpy(cec_selected_msg, msg, len);
++		cec_selected_len = len;
++		cec_selected_unread = ktime_get_boottime();
++		return;
++	}
++	if (!READ_ONCE(cec_selected_in_transition)) {
++		CEC_ERR("selected by the TV, not going to sleep\n");
++		if (!cec_dev->msg_num)
++			cec_dev->msg_idx = 0;
++		WRITE_ONCE(cec_selected_in_transition, true);
++	}
++	pm_system_wakeup();
++}
++
++static void cec_selection_read(const unsigned char *msg, unsigned int len)
++{
++	if (cec_is_selection(msg, len))
++		cec_selected_unread = 0;
++}
++#else
++static inline void cec_check_selected(const unsigned char *msg,
++				      unsigned int len) {}
++static inline void cec_selection_read(const unsigned char *msg,
++				      unsigned int len) {}
++#endif
++
+ void cecb_irq_handle(void)
+ {
+ 	u32 intr_cec;
+@@ -181,6 +250,7 @@ void cecb_irq_handle(void)
+ 	if ((intr_cec & CEC_IRQ_RX_EOM) || lock) {
+ 		cecb_pick_msg(rx_msg, &rx_len);
+ 		dprintk(L_2, "RX_EOM\n");
++		cec_check_selected(rx_msg, rx_len);
+ 		cec_store_msg_to_buff(rx_len, rx_msg);
+ 		cec_new_msg_push();
+ 		dwork = &cec_dev->cec_work;
+@@ -344,6 +414,7 @@ static void ceca_tasklet_pro(unsigned long arg)
+ 		if ((-1) == ceca_rx_irq_handle(rx_msg, &rx_len))
+ 			return;
+ 
++		cec_check_selected(rx_msg, rx_len);
+ 		cec_store_msg_to_buff(rx_len, rx_msg);
+ 		cec_new_msg_push();
+ 		mod_delayed_work(cec_dev->cec_thread, dwork, 0);
+@@ -549,8 +620,14 @@ static bool cec_need_store_msg_to_buff(void)
+ 		return false;
+ 	if (!cec_dev->framework_on || cec_dev->msg_num > 0)
+ 		return true;
+-	else
+-		return false;
++#ifdef CONFIG_PM
++	/* The programs are frozen. Keep the selection and what follows it for
++	 * them: the TV waits for the answer.
++	 */
++	if (READ_ONCE(cec_selected_in_transition))
++		return true;
++#endif
++	return false;
+ }
+ 
+ static void cec_store_msg_to_buff(unsigned char len, unsigned char *msg)
+@@ -1599,6 +1676,7 @@ static ssize_t hdmitx_cec_read(struct file *f, char __user *buf,
+ 		if (copy_to_user(buf, &cec_dev->msgbuff[idx].msg[0], len))
+ 			return -EINVAL;
+ 		CEC_INFO("read msg from buff len=%d, idx = %d\n", len, idx);
++		cec_selection_read(cec_dev->msgbuff[idx].msg, len);
+ 		/* notify uplayer to read all stored msg */
+ 		if (cec_dev->msg_num > 0)
+ 			cec_stored_msg_push();
+@@ -1633,6 +1711,7 @@ static ssize_t hdmitx_cec_read(struct file *f, char __user *buf,
+ 	/*CEC_ERR("read msg end\n");*/
+ 	if (copy_to_user(buf, rx_msg, rx_len))
+ 		return -EINVAL;
++	cec_selection_read(rx_msg, rx_len);
+ 	/*CEC_INFO("read msg len=%d\n", rx_len);*/
+ 	return rx_len;
+ }
+@@ -3099,6 +3178,9 @@ static int aml_cec_probe(struct platform_device *pdev)
+ 	#endif
+ 	cec_debug_fs_init();
+ 	cec_irq_enable(true);
++#ifdef CONFIG_PM
++	register_pm_notifier(&cec_pm_nb);
++#endif
+ 	/* still check bus by default, maybe not necessary */
+ 	cec_dev->sw_chk_bus = false;
+ 	cec_dev->chk_sig_free_time = false;
+@@ -3144,6 +3226,9 @@ static int aml_cec_probe(struct platform_device *pdev)
+ static int aml_cec_remove(struct platform_device *pdev)
+ {
+ 	/*CEC_INFO("%s\n", __func__);*/
++#ifdef CONFIG_PM
++	unregister_pm_notifier(&cec_pm_nb);
++#endif
+ 	if (cec_dev->cec_num > ENABLE_ONE_CEC) {
+ 		free_irq(cec_dev->irq_ceca, (void *)cec_dev);
+ 		free_irq(cec_dev->irq_cecb, (void *)cec_dev);
+@@ -3194,6 +3279,11 @@ static int aml_cec_pm_prepare(struct device *dev)
+ 		CEC_INFO("%s cec_dev is null\n", __func__);
+ 		return 0;
+ 	}
++	/* pm_system_wakeup() has no effect before the programs are frozen: the
++	 * kernel clears it then. Selections from before that count as well.
++	 */
++	if (READ_ONCE(cec_selected_in_transition))
++		return -EBUSY;
+ 	/*initial msg buffer*/
+ 	/* cec_dev->wakeup_st = 0; */
+ 	cec_dev->msg_idx = 0;
+@@ -3210,6 +3300,45 @@ static int aml_cec_pm_prepare(struct device *dev)
+ 	return 0;
+ }
+ 
++static int cec_pm_notify(struct notifier_block *nb, unsigned long event,
++			 void *unused)
++{
++	bool stored;
++
++	switch (event) {
++	case PM_SUSPEND_PREPARE:
++		WRITE_ONCE(cec_selected_in_transition, false);
++		WRITE_ONCE(cec_pm_transition, true);
++		/* selected after the player had stopped reading to sleep */
++		if (cec_selected_unread &&
++		    ktime_ms_delta(ktime_get_boottime(), cec_selected_unread) <
++		    CEC_SUSPEND_REQUEST_MS) {
++			CEC_ERR("just selected by the TV, not going to sleep\n");
++			stored = cec_need_store_msg_to_buff();
++			if (!cec_dev->msg_num)
++				cec_dev->msg_idx = 0;
++			WRITE_ONCE(cec_selected_in_transition, true);
++			if (!stored)
++				cec_store_msg_to_buff(cec_selected_len,
++						      cec_selected_msg);
++		}
++		cec_selected_unread = 0;
++		break;
++	case PM_POST_SUSPEND:
++		WRITE_ONCE(cec_pm_transition, false);
++		if (READ_ONCE(cec_selected_in_transition)) {
++			WRITE_ONCE(cec_selected_in_transition, false);
++			cec_stored_msg_push();
++		}
++		break;
++	}
++	return NOTIFY_DONE;
++}
++
++static struct notifier_block cec_pm_nb = {
++	.notifier_call = cec_pm_notify,
++};
++
+ static void aml_cec_pm_complete(struct device *dev)
+ {
+ 	if (IS_ERR_OR_NULL(cec_dev))
+@@ -3266,8 +3395,10 @@ static int aml_cec_suspend_noirq(struct device *dev)
+ 	cec_save_mail_box();
+ 	cec_dev->cec_info.power_status = CEC_PW_STANDBY;
+ 	cec_dev->cec_suspend = CEC_PW_STANDBY;
+-	cec_dev->msg_idx = 0;
+-	cec_dev->msg_num = 0;
++	if (!READ_ONCE(cec_selected_in_transition)) {
++		cec_dev->msg_idx = 0;
++		cec_dev->msg_num = 0;
++	}
+ 	cec_dev->framework_on = 0;
+ 	CEC_INFO("%s\n", __func__);
+ 	return 0;
