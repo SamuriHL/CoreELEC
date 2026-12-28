@@ -52,12 +52,13 @@ single_stacktrace()
     # gdb opens every file mapped in the core, including /dev/snd/pcm*, and hangs
     # if the device is in use: https://sourceware.org/bugzilla/show_bug.cgi?id=32069
     if [ -f /storage/.config/debug.enhanced ]; then
-      ${GDB} /usr/lib/kodi/kodi.bin --core="${core}" --batch -ex "thread apply all bt full" -ex "info registers" -ex "set print asm-demangle on" -ex "disassemble" 2>/dev/null >> ${FILE}
+      ${GDB} /usr/lib/kodi/kodi.bin --core="${core}" --batch -ex "bt" -ex "thread apply all bt full" -ex "info registers" -ex "set print asm-demangle on" -ex "disassemble" 2>/dev/null >> ${FILE}
     else
-      ${GDB} /usr/lib/kodi/kodi.bin --core="${core}" --batch -ex "thread apply all bt" 2>/dev/null >> ${FILE}
+      ${GDB} /usr/lib/kodi/kodi.bin --core="${core}" --batch -ex "bt" -ex "thread apply all bt" 2>/dev/null >> ${FILE}
     fi
     # without a trace the core is all there is: kept until the next crash
-    if ! tail -n 40 "${FILE}" | grep -q "^#[0-9]"; then
+    # the crashed thread comes first, so a gdb cut short has it too
+    if ! awk '/^=====>  Core file: /{t=0} /^#[0-9]/{t=1} END{exit !t}' "${FILE}"; then
       echo "no stack trace, core file kept in /storage/.cache" >> ${FILE}
       mv -f "${core}" /storage/.cache/core.kodi.last
     fi
