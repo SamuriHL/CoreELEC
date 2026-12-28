@@ -43,7 +43,7 @@ command_exists()
 single_stacktrace()
 {
   # DefaultDependencies=no: systemd refuses a unit with them while the box shuts down
-  GDB="systemd-run --quiet --collect --wait --pipe -p PrivateDevices=yes -p DefaultDependencies=no gdb"
+  GDB="systemd-run --quiet --collect --wait --pipe -p PrivateDevices=yes -p DefaultDependencies=no -p RuntimeMaxSec=60 gdb"
 
   # core filename is "core.*kodi.bin.*"
   find "${1}" -name 'core.*kodi.bin.*' | while read core; do
@@ -55,6 +55,11 @@ single_stacktrace()
       ${GDB} /usr/lib/kodi/kodi.bin --core="${core}" --batch -ex "thread apply all bt full" -ex "info registers" -ex "set print asm-demangle on" -ex "disassemble" 2>/dev/null >> ${FILE}
     else
       ${GDB} /usr/lib/kodi/kodi.bin --core="${core}" --batch -ex "thread apply all bt" 2>/dev/null >> ${FILE}
+    fi
+    # without a trace the core is all there is: kept until the next crash
+    if ! tail -n 40 "${FILE}" | grep -q "^#[0-9]"; then
+      echo "no stack trace, core file kept in /storage/.cache" >> ${FILE}
+      mv -f "${core}" /storage/.cache/core.kodi.last
     fi
     rm -f "${core}"
   done
