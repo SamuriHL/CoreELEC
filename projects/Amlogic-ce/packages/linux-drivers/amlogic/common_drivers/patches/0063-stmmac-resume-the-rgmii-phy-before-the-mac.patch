@@ -1,0 +1,28 @@
+From 1038702dee6696eedaaa9850247777354068a6e6 Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Sun, 27 Dec 2026 20:29:19 +0100
+Subject: [PATCH] stmmac: resume the rgmii phy before the mac
+
+Without wake on lan the phy is powered down for the suspend. The mac is
+then resumed first, and its dma reset can fail without the rx clock of
+an rgmii phy. The interrupt of the mac can fire without end after that,
+until the kernel panics with a soft lockup.
+---
+ drivers/net/ethernet/stmicro/stmmac/dwmac-meson8b.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/net/ethernet/stmicro/stmmac/dwmac-meson8b.c b/drivers/net/ethernet/stmicro/stmmac/dwmac-meson8b.c
+index a5b5ec01ee..ebc1f5cd93 100644
+--- a/drivers/net/ethernet/stmicro/stmmac/dwmac-meson8b.c
++++ b/drivers/net/ethernet/stmicro/stmmac/dwmac-meson8b.c
+@@ -816,6 +816,10 @@ static int meson8b_resume(struct device *dev)
+ 		} else {
+ 			if (dwmac->data->resume)
+ 				dwmac->data->resume(dwmac);
++
++			/* the dma reset needs the rx clock of the phy */
++			if (phy_interface_is_rgmii(phydev) && phydev->suspended)
++				phy_resume(phydev);
+ 		}
+ 		/*our phy not support wol by now*/
+ 		if (phydev)

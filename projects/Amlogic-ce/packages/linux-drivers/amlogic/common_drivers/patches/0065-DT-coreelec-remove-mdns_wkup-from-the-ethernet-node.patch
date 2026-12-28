@@ -1,0 +1,24 @@
+From 69f90e8cb477996d9f0cfb8ce814aed2ec9d5ed9 Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Mon, 28 Dec 2026 08:39:06 +0100
+Subject: [PATCH] DT: coreelec: remove mdns_wkup from the ethernet node
+
+This property arms the RTL8211F for mDNS queries on suspend. A magic
+packet is then ignored when Wake on LAN is enabled in the CoreELEC
+settings.
+---
+ arch/arm64/boot/dts/amlogic/coreelec_common.dtsi | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm64/boot/dts/amlogic/coreelec_common.dtsi b/arch/arm64/boot/dts/amlogic/coreelec_common.dtsi
+index ceb778ebb4..2866b0fad9 100644
+--- a/arch/arm64/boot/dts/amlogic/coreelec_common.dtsi
++++ b/arch/arm64/boot/dts/amlogic/coreelec_common.dtsi
+@@ -165,6 +165,7 @@
+ &ethmac {
+ 	wol = <0>;
+ 	/delete-property/ mac_wol;
++	/delete-property/ mdns_wkup;
+ };
+ 
+ &drm_subsystem {

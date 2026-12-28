@@ -1,0 +1,29 @@
+From 988b831c1b189fea393fde39685d53f06e7edd8b Mon Sep 17 00:00:00 2001
+From: Portisch <hugo.portisch@yahoo.de>
+Date: Sun, 27 Dec 2026 22:07:04 +0100
+Subject: [PATCH] net/phy/realtek: clear the pad isolation on init
+
+With wake on lan enabled the shutdown isolates the pads of the RTL8211F.
+The phy stays powered, so the isolation survives a reboot. If wake on
+lan got disabled meanwhile, nothing clears it. The link is up then, but
+no packet passes until the box is unplugged.
+---
+ drivers/net/phy/realtek.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/drivers/net/phy/realtek.c b/drivers/net/phy/realtek.c
+index 9df6a886f8..2d4f5c61bf 100644
+--- a/drivers/net/phy/realtek.c
++++ b/drivers/net/phy/realtek.c
+@@ -353,6 +353,11 @@ static int rtl8211f_config_init(struct phy_device *phydev)
+ 		return ret;
+ 	}
+ 
++	/* pad isolation set for wol survives a reboot */
++	ret = phy_modify_paged(phydev, 0xd8a, 0x13, BIT(15), 0);
++	if (ret < 0)
++		return ret;
++
+ 	switch (phydev->interface) {
+ 	case PHY_INTERFACE_MODE_RGMII:
+ 		val_txdly = 0;

@@ -421,3 +421,8 @@ drivers/media/common/ge2d/ge2d_wq.c:pitem->cmd.hang_flag = 0;:1
 drivers/media/video_sink/video_func.c:if (((dispbuf->type & VIDTYPE_MVC) ||:1
 # 0059: no frame format before the first frame
 drivers/media/di_multi/di_sys.c:if (get_init_flag(channel) && ppre->cur_prog_known):1
+# 0062-0065: upstream fixes after our pin
+drivers/media/vout/hdmitx_common/hdmitx_mode_set.c:tx_comm->csc_config_in_next_frame = false;:1
+drivers/net/ethernet/stmicro/stmmac/dwmac-meson8b.c:if (phy_interface_is_rgmii(phydev) && phydev->suspended):1
+drivers/net/phy/realtek.c:ret = phy_modify_paged(phydev, 0xd8a, 0x13, BIT(15), 0);:1
+arch/arm64/boot/dts/amlogic/coreelec_common.dtsi:/delete-property/ mdns_wkup;:1
