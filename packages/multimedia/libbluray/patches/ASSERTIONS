@@ -255,3 +255,8 @@ src/libbluray/bluray.c:bd->title->chap_list.mark[chapter].title_time);:1
 src/libbluray/bluray.c:_seek_internal(bd, clip, out_pkt, clip_pkt, clip->title_time);:1
 # 60 (Java): both media clocks stand still at rate zero
 src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:return new Time(getMediaNanoseconds());:1
+# 61 (Java): an application resume waits for the player, the film played after its pause is added
+src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:if (startPending || playerPaused || now < baseTime):1
+src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:baseMediaTime += pauseLate;:1
+src/libbluray/bdj/java/org/videolan/media/content/playlist/Handler.java:appRate(factor.floatValue());:1
+src/libbluray/bdj/java/org/videolan/media/content/playlist/Handler.java:playerRate(rate);:1

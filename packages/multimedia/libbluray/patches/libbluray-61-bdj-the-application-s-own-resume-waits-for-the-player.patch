@@ -1,0 +1,119 @@
+From: SamuriHL
+Subject: [PATCH] bdj: the application's own resume waits for the player
+
+A disc's own Pause and Resume set the rate of its player. Its media clock
+stopped and started at once, but the film stops a little later and starts
+about 0.35 s later, over frames already out: the media time was some 0.2 s
+ahead of the film after each pause, until the next seek.
+
+While the player is paused (bd_set_rate 0) the media clock now stands,
+whatever the rate the application sets, until the player resumes. What the
+film played between the application's rate 0 and the player's is added
+there. A player that does not confirm the pause gets the old behaviour.
+diff -ru a/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java b/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java
+--- a/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java	2026-12-31 13:14:01.592536813 -0500
++++ b/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java	2026-12-31 13:14:01.603905159 -0500
+@@ -199,10 +199,12 @@
+     }
+ 
+     /* the media time of a started player; it stands still while the start waits
+-     * for its first picture, and until that picture's instant */
++     * for its first picture, and until that picture's instant, and while the
++     * player is paused: an application that sets its rate to 1 then is ahead
++     * of the film, which follows a moment later */
+     private long startedNanoseconds() {
+         long now = getTimeBase().getNanoseconds();
+-        if (startPending || now < baseTime)
++        if (startPending || playerPaused || now < baseTime)
+             return baseMediaTime;
+         return baseMediaTime + (now - baseTime);
+     }
+@@ -249,6 +251,8 @@
+ 
+     protected void updateTime(Time now) {
+         baseMediaTime = now.getNanoseconds();
++        appPauseTime = 0;
++        pauseLate = 0;
+         /* a start waiting for its first picture keeps its clock stopped */
+         if (!startPending)
+             baseTime = getTimeBase().getNanoseconds();
+@@ -476,6 +480,36 @@
+      * handling of notifications from app
+      */
+ 
++    /* the application changes its rate at baseTime. Call with the old rate */
++    protected void appRate(float factor) {
++        if (factor != 0.0f)
++            appPauseTime = 0;
++        else if (rate != 0.0f)
++            appPauseTime = baseTime;
++    }
++
++    /* The player paused (0) or resumed (1) at baseTime. A pause of the
++     * application's own reaches the film later than its clock: the resume adds
++     * what the film played in between. Call with the old rate */
++    protected void playerRate(float factor) {
++        if (factor == 0.0f) {
++            if (!playerPaused && rate == 0.0f && appPauseTime != 0)
++                pauseLate = baseTime - appPauseTime;
++            playerPaused = true;
++        } else {
++            baseMediaTime += pauseLate;
++            pauseLate = 0;
++            playerPaused = false;
++        }
++        appPauseTime = 0;
++    }
++
++    private void resetPause() {
++        playerPaused = false;
++        appPauseTime = 0;
++        pauseLate = 0;
++    }
++
+     /* handle notification from app */
+     protected void doRateChanged(float rate) {
+         if (this.rate != rate) {
+@@ -533,11 +567,13 @@
+         if (at != null)
+             baseMediaTime = at.getNanoseconds();
+         baseTime = getTimeBase().getNanoseconds();
++        resetPause();
+         return null;
+     }
+ 
+     protected ControllerErrorEvent doStop(boolean eof) {
+         baseMediaTime = getMediaNanoseconds();
++        resetPause();
+         rate = 1.0f;
+         return null;
+     }
+@@ -867,6 +903,9 @@
+     protected long baseMediaTime = 0;
+     protected long baseTime;
+     protected float rate = 1.0f;
++    private boolean playerPaused = false; /* from the player's rate 0 to its rate 1 */
++    private long appPauseTime = 0;        /* the application's rate 0 the player has not confirmed */
++    private long pauseLate = 0;           /* what the film played after it */
+     protected Control[] controls = null;
+     private BDJListeners listeners = new BDJListeners();
+     private BDJXletContext ownerContext;
+diff -ru a/src/libbluray/bdj/java/org/videolan/media/content/playlist/Handler.java b/src/libbluray/bdj/java/org/videolan/media/content/playlist/Handler.java
+--- a/src/libbluray/bdj/java/org/videolan/media/content/playlist/Handler.java	2026-12-31 13:14:01.593283267 -0500
++++ b/src/libbluray/bdj/java/org/videolan/media/content/playlist/Handler.java	2026-12-31 13:14:01.603997376 -0500
+@@ -239,6 +239,7 @@
+                 if (state == Started) {
+                     baseMediaTime = getMediaNanoseconds();
+                     baseTime = getTimeBase().getNanoseconds();
++                    appRate(factor.floatValue());
+                 }
+             }
+             super.doSetRate(factor);
+@@ -256,6 +257,7 @@
+             if (state == Started) {
+                 baseMediaTime = getMediaNanoseconds();
+                 baseTime = getTimeBase().getNanoseconds();
++                playerRate(rate);
+             }
+             super.doRateChanged(rate);
+         }
