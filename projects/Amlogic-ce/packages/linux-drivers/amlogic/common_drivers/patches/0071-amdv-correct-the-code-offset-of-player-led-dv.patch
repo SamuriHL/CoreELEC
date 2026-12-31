@@ -1,16 +1,18 @@
 From: SamuriHL <samurihl@msn.com>
 Date: Thu, 31 Dec 2026 10:00:00 -0500
-Subject: [PATCH] amdv: correct the code offset of player-led DV on G12B
+Subject: [PATCH] amdv: correct the code offset of player-led DV on G12B and S6
 
 Player-led Dolby Vision (YCC 4:2:2, 12 bit) comes out 1.5 codes low in
-luma above black and about 1 code low in both chroma. Measured on an
-AM6B+ through the VDIN write-back with a lossless 232-grey chart: the
+luma above black and about 1 code low in both chroma. Measured on
+an AM6B+ and an AM9 Pro (-1.6) through the VDIN write-back with a
+lossless 232-grey chart: the
 curves in core1 are read almost exactly, the loss is behind them.
 
 Add two codes to the intensity curves of core1 and core2 for everything
 but black and one to core3's two chroma offsets: luma +0.2, chroma
-within a code. Under xbmc_dv_offset_fix like the display-led correction,
-but on G12B only: no other SoC has been measured.
+within a code. Under xbmc_dv_offset_fix like the display-led correction
+(on by default on G12B, Kodi's switch on S6), and on these two only: no
+other SoC has been measured.
 ---
 --- a/drivers/media/enhancement/amdolby_vision/amdv.c
 +++ b/drivers/media/enhancement/amdolby_vision/amdv.c
@@ -19,7 +21,7 @@ but on G12B only: no other SoC has been measured.
  static bool xbmc_dv_offset_fix = true;
  module_param(xbmc_dv_offset_fix, bool, 0664);
 -MODULE_PARM_DESC(xbmc_dv_offset_fix, "Correct the fixed code offset of display-led DV");
-+MODULE_PARM_DESC(xbmc_dv_offset_fix, "Correct the fixed code offset of display-led DV, on G12B of player-led too");
++MODULE_PARM_DESC(xbmc_dv_offset_fix, "Correct the fixed code offset of display-led DV, on G12B and S6 of player-led too");
  static int xbmc_dv_fix_tier;
  module_param(xbmc_dv_fix_tier, int, 0444);
  MODULE_PARM_DESC(xbmc_dv_fix_tier, "Where the DV fixes act: 0 nowhere, 1 when turned on, 2 tested, on");
@@ -42,7 +44,7 @@ but on G12B only: no other SoC has been measured.
  
  			if (!source_meta_copy(film, film_size,
  					      &new_m_dovi_setting.md_reg3,
-@@ -11971,10 +11972,21 @@
+@@ -11971,10 +11972,22 @@
  				/* The TV would decode the film's format as IPT. */
  				dv_lib_restore(&new_m_dovi_setting);
  				dv_lib_patch(&new_m_dovi_setting, NULL, NULL,
@@ -51,8 +53,9 @@ but on G12B only: no other SoC has been measured.
  			}
  		} else if (flag >= 0) {
 -			dv_lib_patch(&new_m_dovi_setting, NULL, NULL, false, flag);
-+			/* player-led YCC (always graphics priority), measured on G12B only */
-+			bool ll = xbmc_dv_fix_tier == 2 && dv_fix_active() &&
++			/* player-led YCC (always graphics priority), where measured */
++			bool ll = dv_fix_active() &&
++				(is_meson_g12b_cpu() || is_meson_s6_cpu()) &&
 +				READ_ONCE(xbmc_dv_offset_fix) &&
 +				dst_format == FORMAT_DOVI &&
 +				new_m_dovi_setting.input[0].src_format == FORMAT_DOVI &&
@@ -66,7 +69,7 @@ but on G12B only: no other SoC has been measured.
  		}
  	}
  	if (debug_dolby & 0x400) {
-@@ -12042,7 +12054,7 @@
+@@ -12042,7 +12055,7 @@
  		dv_lib_restore(&new_m_dovi_setting);
  		flag = p_funcs_stb->multi_control_path(&new_m_dovi_setting);
  		if (flag >= 0)
@@ -120,7 +123,7 @@ but on G12B only: no other SoC has been measured.
  
 +	/*
 +	 * Player-led YCC is 1.5 codes low in luma above black and 1 code low in
-+	 * both chroma (measured on G12B, 232 greys). Two codes in the curves are
++	 * both chroma (measured on G12B and S6, 232 greys). Two codes in the curves are
 +	 * 1.7 on the output.
 +	 */
 +	if (ll) {

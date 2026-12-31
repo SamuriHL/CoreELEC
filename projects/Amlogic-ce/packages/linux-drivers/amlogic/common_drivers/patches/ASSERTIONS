@@ -432,6 +432,6 @@ drivers/media/cec/hdmi_aocec_api.c:if (!cec_dev->pad_reg && cec_dev->plat_data->
 drivers/media/cec/hdmi_ao_cec.c:register_pm_notifier(&cec_pm_nb);:2
 drivers/media/cec/hdmi_ao_cec.c:static void cec_forget_selection(void):1
 drivers/media/cec/hdmi_aocec_api.c:/* GPIOH_3 on G12A, G12B and SM1 */:1
-# 0071: the player-led correction, G12B only
-drivers/media/enhancement/amdolby_vision/amdv.c:bool ll = xbmc_dv_fix_tier == 2 && dv_fix_active() &&:1
+# 0071: the player-led correction, G12B and S6 only
+drivers/media/enhancement/amdolby_vision/amdv.c:(is_meson_g12b_cpu() || is_meson_s6_cpu()) &&:1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:dv_pending_output = DV_OUT_LL;:1
