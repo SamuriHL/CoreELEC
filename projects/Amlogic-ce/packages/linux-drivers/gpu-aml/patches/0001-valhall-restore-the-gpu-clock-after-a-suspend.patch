@@ -1,0 +1,44 @@
+From: samurihl
+Subject: [PATCH] valhall: restore the GPU clock after a suspend
+
+The resume sets the default clock (def_clk, 400 MHz on S6). Devfreq
+still believes in the clock from before the suspend, sees no change to
+make, and the GPU stays at 400 MHz until something else moves the
+frequency. Put the clocks devfreq counts on back in place.
+
+---
+diff --git a/valhall/r44p0/kernel/drivers/gpu/arm/midgard/platform/devicetree/mali_kbase_runtime_pm.c b/valhall/r44p0/kernel/drivers/gpu/arm/midgard/platform/devicetree/mali_kbase_runtime_pm.c
+index 5618ced..f5b5a3d 100644
+--- a/valhall/r44p0/kernel/drivers/gpu/arm/midgard/platform/devicetree/mali_kbase_runtime_pm.c
++++ b/valhall/r44p0/kernel/drivers/gpu/arm/midgard/platform/devicetree/mali_kbase_runtime_pm.c
+@@ -272,6 +272,9 @@ static void pm_callback_resume(struct kbase_device *kbdev)
+ 	struct mali_plat_info_t *mpdata;
+ 	struct clk *clk_mali;
+ 	struct clk *clk_stack;
++#ifdef CONFIG_MALI_DEVFREQ
++	unsigned int i;
++#endif
+ 
+ 	dev_dbg(kbdev->dev, "pm_callback_resume in\n");
+ 	/* clock resume avoid clk be changed by system */
+@@ -291,6 +294,20 @@ static void pm_callback_resume(struct kbase_device *kbdev)
+ 		}
+ 	}
+ 	mali_clock_init_clk_tree(mpdata->pdev);
++#ifdef CONFIG_MALI_DEVFREQ
++	/*
++	 * The call above set the default clock. Devfreq still counts on the
++	 * one from before the suspend and would not set it again.
++	 */
++	for (i = 0; kbdev->devfreq && i < kbdev->nr_clocks; i++) {
++		if (!kbdev->clocks[i] || !kbdev->current_freqs[i])
++			continue;
++		ret = clk_set_rate(kbdev->clocks[i], kbdev->current_freqs[i]);
++		if (ret)
++			dev_err(kbdev->dev, "Failed to restore clock %u to %lu (%d)\n",
++				i, kbdev->current_freqs[i], ret);
++	}
++#endif
+ 	dev_dbg(kbdev->dev, "mali clock resume done\n");
+ 	if (!pm_runtime_enabled(kbdev->dev)) {
+ 		pm_runtime_enable(kbdev->dev);
