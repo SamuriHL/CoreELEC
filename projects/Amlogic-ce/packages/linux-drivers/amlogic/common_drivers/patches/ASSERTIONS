@@ -399,7 +399,7 @@ drivers/media/enhancement/amdolby_vision/amdv_hw.c:if (need_skip_cvm(0) && dv_pe
 drivers/media/enhancement/amdolby_vision/amdv_hw.c:dv_pending_output != DV_OUT_FILM &&:1
 drivers/media/enhancement/amdolby_vision/amdv_hw.c:dv_src_output_applied();:1
 drivers/media/enhancement/amdolby_vision/amdv_hw.c:dv_output_disabled();:1
-drivers/media/enhancement/amdolby_vision/amdv.h:enum dv_output { DV_OUT_LIB, DV_OUT_CORRECTED, DV_OUT_FILM };:1
+drivers/media/enhancement/amdolby_vision/amdv.h:enum dv_output { DV_OUT_LIB, DV_OUT_CORRECTED, DV_OUT_FILM, DV_OUT_LL };:1
 # 0050 review M1/L1: DV off restores the library's values; no snapshot on tier 0
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:dv_lib_restore(&new_m_dovi_setting);:1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:if (!dv_fix_active()) {:1
@@ -432,3 +432,6 @@ drivers/media/cec/hdmi_aocec_api.c:if (!cec_dev->pad_reg && cec_dev->plat_data->
 drivers/media/cec/hdmi_ao_cec.c:register_pm_notifier(&cec_pm_nb);:2
 drivers/media/cec/hdmi_ao_cec.c:static void cec_forget_selection(void):1
 drivers/media/cec/hdmi_aocec_api.c:/* GPIOH_3 on G12A, G12B and SM1 */:1
+# 0071: the player-led correction, G12B only
+drivers/media/enhancement/amdolby_vision/amdv.c:bool ll = xbmc_dv_fix_tier == 2 && dv_fix_active() &&:1
+drivers/media/enhancement/amdolby_vision/dv_source_transport.h:dv_pending_output = DV_OUT_LL;:1

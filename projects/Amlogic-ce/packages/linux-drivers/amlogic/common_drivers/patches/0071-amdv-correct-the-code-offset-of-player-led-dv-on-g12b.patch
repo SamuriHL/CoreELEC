@@ -1,0 +1,137 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Thu, 31 Dec 2026 10:00:00 -0500
+Subject: [PATCH] amdv: correct the code offset of player-led DV on G12B
+
+Player-led Dolby Vision (YCC 4:2:2, 12 bit) comes out 1.5 codes low in
+luma above black and about 1 code low in both chroma. Measured on an
+AM6B+ through the VDIN write-back with a lossless 232-grey chart: the
+curves in core1 are read almost exactly, the loss is behind them.
+
+Add two codes to the intensity curves of core1 and core2 for everything
+but black and one to core3's two chroma offsets: luma +0.2, chroma
+within a code. Under xbmc_dv_offset_fix like the display-led correction,
+but on G12B only: no other SoC has been measured.
+---
+--- a/drivers/media/enhancement/amdolby_vision/amdv.c
++++ b/drivers/media/enhancement/amdolby_vision/amdv.c
+@@ -322,7 +322,7 @@
+ /* on where tested (tier 2); probe turns it off on any other tier */
+ static bool xbmc_dv_offset_fix = true;
+ module_param(xbmc_dv_offset_fix, bool, 0664);
+-MODULE_PARM_DESC(xbmc_dv_offset_fix, "Correct the fixed code offset of display-led DV");
++MODULE_PARM_DESC(xbmc_dv_offset_fix, "Correct the fixed code offset of display-led DV, on G12B of player-led too");
+ static int xbmc_dv_fix_tier;
+ module_param(xbmc_dv_fix_tier, int, 0444);
+ MODULE_PARM_DESC(xbmc_dv_fix_tier, "Where the DV fixes act: 0 nowhere, 1 when turned on, 2 tested, on");
+@@ -11931,7 +11931,7 @@
+ 				 dv_inst[hdmi_inst_id].md_buf[dv_inst[inst_id_1].current_id],
+ 				 new_m_dovi_setting.input[hdmi_path_id].in_md_size);
+ 		if (flag >= 0)
+-			dv_lib_patch(&new_m_dovi_setting, NULL, NULL, false, flag);
++			dv_lib_patch(&new_m_dovi_setting, NULL, NULL, false, false, flag);
+ 	} else {
+ 		if ((debug_dolby & 4) && dump_enable_f(inst_id_1))
+ 			dump_buffer("original md_buf", new_m_dovi_setting.input[0].in_md, new_m_dovi_setting.input[0].in_md_size);
+@@ -11963,7 +11963,8 @@
+ 			bool film_format = flag >= 0 &&
+ 				dv_lib_patch(&new_m_dovi_setting,
+ 					     dv_src_film(film, film_size, display_led),
+-					     reversed_meta_buffer, display_led, flag);
++					     reversed_meta_buffer, display_led, false,
++					     flag);
+ 
+ 			if (!source_meta_copy(film, film_size,
+ 					      &new_m_dovi_setting.md_reg3,
+@@ -11971,10 +11972,21 @@
+ 				/* The TV would decode the film's format as IPT. */
+ 				dv_lib_restore(&new_m_dovi_setting);
+ 				dv_lib_patch(&new_m_dovi_setting, NULL, NULL,
+-					     display_led, flag);
++					     display_led, false, flag);
+ 			}
+ 		} else if (flag >= 0) {
+-			dv_lib_patch(&new_m_dovi_setting, NULL, NULL, false, flag);
++			/* player-led YCC (always graphics priority), measured on G12B only */
++			bool ll = xbmc_dv_fix_tier == 2 && dv_fix_active() &&
++				READ_ONCE(xbmc_dv_offset_fix) &&
++				dst_format == FORMAT_DOVI &&
++				new_m_dovi_setting.input[0].src_format == FORMAT_DOVI &&
++				dolby_vision_ll_policy == DOLBY_VISION_LL_YUV422 &&
++				new_m_dovi_setting.dovi_ll_enable &&
++				!new_m_dovi_setting.diagnostic_enable &&
++				!(dolby_vision_flags & (FLAG_CERTIFICATION |
++					FLAG_BYPASS_CSC | FLAG_BYPASS_CVM));
++
++			dv_lib_patch(&new_m_dovi_setting, NULL, NULL, false, ll, flag);
+ 		}
+ 	}
+ 	if (debug_dolby & 0x400) {
+@@ -12042,7 +12054,7 @@
+ 		dv_lib_restore(&new_m_dovi_setting);
+ 		flag = p_funcs_stb->multi_control_path(&new_m_dovi_setting);
+ 		if (flag >= 0)
+-			dv_lib_patch(&new_m_dovi_setting, NULL, NULL, false, flag);
++			dv_lib_patch(&new_m_dovi_setting, NULL, NULL, false, false, flag);
+ 	}
+ 
+ 	if (flag >= 0) {
+--- a/drivers/media/enhancement/amdolby_vision/amdv.h
++++ b/drivers/media/enhancement/amdolby_vision/amdv.h
+@@ -841,7 +841,7 @@
+ /* display-led DV on G12B: the library's way, its offset fixed, or the
+  * film's own format (dv_source_transport.h)
+  */
+-enum dv_output { DV_OUT_LIB, DV_OUT_CORRECTED, DV_OUT_FILM };
++enum dv_output { DV_OUT_LIB, DV_OUT_CORRECTED, DV_OUT_FILM, DV_OUT_LL };
+ extern enum dv_output dv_pending_output, dv_applied_output;
+ void dv_src_output_applied(void);
+ void dv_output_disabled(void);
+--- a/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
++++ b/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
+@@ -285,7 +285,7 @@
+ 		}
+ }
+ 
+-/* What the cores do with display-led DV (enum dv_output in amdv.h). */
++/* What the cores do with DV output (enum dv_output in amdv.h). */
+ enum dv_output dv_pending_output, dv_applied_output;
+ 
+ /*
+@@ -406,7 +406,7 @@
+  * Returns true when the caller has to send the film's header.
+  */
+ static bool dv_lib_patch(struct m_dovi_setting_s *setting, const u8 *film,
+-			 const u8 *lib, bool display_led, int flag)
++			 const u8 *lib, bool display_led, bool ll, int flag)
+ {
+ 	struct dm_reg_ipcore2 reg2;
+ 	bool want;
+@@ -432,6 +432,7 @@
+ 	 * turned on while the curves are kept waits for the next CHANGE_TC2.
+ 	 */
+ 	want = display_led && (READ_ONCE(xbmc_dv_offset_fix) || film);
++	want |= ll;
+ 	if (!want) {
+ 		dv_lib_patched = false;
+ 		dv_lib_lut2_valid = false;
+@@ -452,6 +453,20 @@
+ 	if (!dv_lib_lut2_valid)
+ 		return false;
+ 
++	/*
++	 * Player-led YCC is 1.5 codes low in luma above black and 1 code low in
++	 * both chroma (measured on G12B, 232 greys). Two codes in the curves are
++	 * 1.7 on the output.
++	 */
++	if (ll) {
++		dv_src_lift_lut(setting->core1[0].dm_lut.tm_lut_i);
++		dv_src_lift_lut(setting->dm_lut2.tm_lut_i);
++		setting->dm_reg3.rgb2yuv_off1 += 1;
++		setting->dm_reg3.rgb2yuv_off2 += 1;
++		dv_pending_output = DV_OUT_LL;
++		return false;
++	}
++
+ 	if (film && lib && dv_src_header_ok(film) &&
+ 	    dv_src_core2_matrices(&reg2, &setting->dm_reg3, film, lib, &white)) {
+ 		setting->dm_reg2 = reg2;
