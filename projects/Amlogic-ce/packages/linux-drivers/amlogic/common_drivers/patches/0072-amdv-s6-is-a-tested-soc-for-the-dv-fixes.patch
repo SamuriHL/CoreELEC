@@ -1,0 +1,28 @@
+From: SamuriHL <samurihl@msn.com>
+Date: Thu, 31 Dec 2026 11:00:00 -0500
+Subject: [PATCH] amdv: S6 is a tested SoC for the DV fixes
+
+Measured on an AM9 Pro through the VDIN write-back: all 232 greys of
+display-led DV are the same as on the AM6B+, with and without the code
+offset fix (-2.7 and -0.7 codes), and player-led goes from -1.6 to +0.3.
+So S6 is tier 2: the fix is on by default and Kodi no longer offers its
+switch, and Kodi's setting for the film's own format starts out on.
+---
+--- a/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
++++ b/drivers/media/enhancement/amdolby_vision/dv_source_transport.h
+@@ -303,13 +303,13 @@
+  */
+ static int dv_fix_tier(void)
+ {
+-	if (is_aml_g12() && is_meson_g12b_cpu())
++	if ((is_aml_g12() && is_meson_g12b_cpu()) ||
++	    (is_aml_s6() && is_meson_s6_cpu()))
+ 		return 2;
+ 	if ((is_aml_g12() && (is_meson_g12a_cpu() || is_meson_sm1_cpu())) ||
+ 	    (is_aml_sc2() && is_meson_sc2_cpu()) ||
+ 	    (is_aml_s4d() && is_meson_s4d_cpu()) ||
+ 	    (is_aml_s7d() && is_meson_s7d_cpu()) ||
+-	    (is_aml_s6() && is_meson_s6_cpu()) ||
+ 	    (is_aml_t7_stbmode() && is_meson_t7_cpu()))
+ 		return 1;
+ 	return 0;

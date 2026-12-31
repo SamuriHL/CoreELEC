@@ -403,15 +403,15 @@ drivers/media/enhancement/amdolby_vision/amdv.h:enum dv_output { DV_OUT_LIB, DV_
 # 0050 review M1/L1: DV off restores the library's values; no snapshot on tier 0
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:dv_lib_restore(&new_m_dovi_setting);:1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:if (!dv_fix_active()) {:1
-# 0051: the DV fixes tiered by SoC (2 tested G12B on, 1 exposed off, 0 release)
+# 0051: the DV fixes tiered by SoC (2 tested G12B and, by 0072, S6 on, 1 exposed off, 0 release)
 drivers/media/enhancement/amdolby_vision/amdv.c:module_param(xbmc_dv_fix_tier, int, 0444);:1
 drivers/media/enhancement/amdolby_vision/amdv.c:if (xbmc_dv_fix_tier != 2):1
 drivers/media/enhancement/amdolby_vision/amdv.c:bool display_led = flag >= 0 && dv_fix_active() &&:1
-drivers/media/enhancement/amdolby_vision/dv_source_transport.h:if (is_aml_g12() && is_meson_g12b_cpu()):1
+drivers/media/enhancement/amdolby_vision/dv_source_transport.h:if ((is_aml_g12() && is_meson_g12b_cpu()) ||:1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:(is_aml_t7_stbmode() && is_meson_t7_cpu())):1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:return READ_ONCE(xbmc_dv_fix_tier) > 0 && !is_aml_tvmode();:1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:(is_aml_sc2() && is_meson_sc2_cpu()) ||:1
-drivers/media/enhancement/amdolby_vision/dv_source_transport.h:(is_aml_s6() && is_meson_s6_cpu()) ||:1
+drivers/media/enhancement/amdolby_vision/dv_source_transport.h:(is_aml_s6() && is_meson_s6_cpu())):1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:want = display_led && (READ_ONCE(xbmc_dv_offset_fix) || film);:1
 # 0053-0058: upstream fixes after our pin
 drivers/media/vout/hdmitx20/hw/hw_g12a.c:case 3240000::1
