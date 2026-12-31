@@ -116,7 +116,8 @@ src/libbluray/bdj/java/org/videolan/DiscTime.java:public static void waitOn(Obje
 src/libbluray/bdj/java/org/videolan/DiscTimer.java:thread = new TimerThread(Thread.currentThread().getThreadGroup(), name, queue, wallClock);:1
 src/libbluray/bdj/java/org/videolan/DiscTimerTask.java:public abstract class DiscTimerTask implements Runnable {:1
 src/libbluray/bdj/java/org/videolan/Libbluray.java:return "true".equals(System.getProperty("bluray.disctime.off"));:1
-src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:baseTime -= Libbluray.discTimeNanos() - Libbluray.discTimeAt(startNs);:1
+src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:return base - (Libbluray.discTimeNanos() - Libbluray.discTimeAt(ns));:1
+src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:baseTime = timeBaseAt(startNs);:1
 src/libbluray/bdj/native/org_videolan_Libbluray.c:JNIEXPORT jlong JNICALL Java_org_videolan_Libbluray_discTimeMillisN(JNIEnv * env,:1
 src/libbluray/bdj/native/org_videolan_Libbluray.h:JNIEXPORT jlong JNICALL Java_org_videolan_Libbluray_discTimeMillisN:1
 src/libbluray/bluray.c:BD_DEBUG(DBG_BLURAY | DBG_CRIT, "Can't change disc time off during playback\n");:1
@@ -256,7 +257,11 @@ src/libbluray/bluray.c:_seek_internal(bd, clip, out_pkt, clip_pkt, clip->title_t
 # 60 (Java): both media clocks stand still at rate zero
 src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:return new Time(getMediaNanoseconds());:1
 # 61 (Java): an application resume waits for the player, the film played after its pause is added
-src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:if (startPending || playerPaused || now < baseTime):1
 src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:baseMediaTime += pauseLate;:1
 src/libbluray/bdj/java/org/videolan/media/content/playlist/Handler.java:appRate(factor.floatValue());:1
 src/libbluray/bdj/java/org/videolan/media/content/playlist/Handler.java:playerRate(rate);:1
+# 62: the media clock stands after a seek until the player tells what it shows
+src/libbluray/bluray.c:bdj_process_event(bd->bdjava, BDJ_EVENT_SEEK_PRESENTED, seek_gen);:1
+src/libbluray/bluray.c:bd->bdj_seek_pending = 1;:1
+src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:if (startPending || playerPaused || seekPending || now < baseTime):1
+src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java:seekPending = Libbluray.presentationInfo(4) != 0;:1

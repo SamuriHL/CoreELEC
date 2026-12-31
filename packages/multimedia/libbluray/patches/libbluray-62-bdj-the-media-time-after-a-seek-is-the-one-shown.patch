@@ -1,0 +1,312 @@
+From: SamuriHL
+Subject: [PATCH] bdj: the media time after a seek is the one the player shows
+
+A seek restarted the application's media clock at once, at the time of the
+entry point it landed on. The film starts later, and an accurate seek shows
+another picture first: the media time was off by up to half a second either
+way until the next seek.
+
+With the deferred start the media clock now stands at the landing point
+until the player tells which stream time it shows, and when
+(bd_bdj_seek_presented). libbluray converts it with the clip's IN time. A
+player that does not enable the deferred start gets the old behaviour.
+diff -ru a/src/libbluray/bdj/bdj.c b/src/libbluray/bdj/bdj.c
+--- a/src/libbluray/bdj/bdj.c	2026-12-31 14:52:43.192997800 -0500
++++ b/src/libbluray/bdj/bdj.c	2026-12-31 14:52:43.220835841 -0500
+@@ -1239,6 +1239,7 @@
+         /* 18 */ "MOUSE",
+ 
+         /* 19 */ "PRESENTATION_START",
++        /* 20 */ "SEEK_PRESENTED",
+     };
+ 
+     JNIEnv* env;
+diff -ru a/src/libbluray/bdj/bdj.h b/src/libbluray/bdj/bdj.h
+--- a/src/libbluray/bdj/bdj.h	2026-12-31 14:52:43.197350862 -0500
++++ b/src/libbluray/bdj/bdj.h	2026-12-31 14:52:43.220636044 -0500
+@@ -63,7 +63,11 @@
+      * player start (param: start generation) */
+     BDJ_EVENT_PRESENTATION_START = 19,
+ 
+-    BDJ_EVENT_LAST             = 19,
++    /* Player-internal: the player told what it shows after a seek
++     * (param: seek generation) */
++    BDJ_EVENT_SEEK_PRESENTED   = 20,
++
++    BDJ_EVENT_LAST             = 20,
+ 
+ } BDJ_EVENT;
+ 
+diff -ru a/src/libbluray/bdj/java/org/videolan/Libbluray.java b/src/libbluray/bdj/java/org/videolan/Libbluray.java
+--- a/src/libbluray/bdj/java/org/videolan/Libbluray.java	2026-12-31 14:52:43.201746724 -0500
++++ b/src/libbluray/bdj/java/org/videolan/Libbluray.java	2026-12-31 14:52:43.222192699 -0500
+@@ -652,7 +652,9 @@
+     }
+ 
+     /* start at presentation: 0 start generation, 1 its title time (90 kHz),
+-     * 2 the presented generation, 3 its first picture (CLOCK_MONOTONIC ns, 0 = at delivery) */
++     * 2 the presented generation, 3 its first picture (CLOCK_MONOTONIC ns, 0 = at delivery).
++     * After a seek: 4 the player has yet to tell what it shows, 5 the seek's generation,
++     * 6 the title time shown (90 kHz, -1 = not known), 7 and when (as 3) */
+     public static long presentationInfo(int which) {
+         return presentationInfoN(nativePointer, which);
+     }
+@@ -817,6 +819,7 @@
+         case BDJ_EVENT_SEEK:
+         case BDJ_EVENT_RATE:
+         case BDJ_EVENT_PRESENTATION_START:
++        case BDJ_EVENT_SEEK_PRESENTED:
+             result = PlayerManager.getInstance().onEvent(event, param);
+             break;
+ 
+@@ -922,6 +925,7 @@
+     private static final int BDJ_EVENT_MOUSE                    = 18;
+ 
+     public  static final int BDJ_EVENT_PRESENTATION_START       = 19;
++    public  static final int BDJ_EVENT_SEEK_PRESENTED           = 20;
+ 
+     public static final int AACS_DISC_ID           = 1;
+     public static final int AACS_MEDIA_VID         = 2;
+diff -ru a/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java b/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java
+--- a/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java	2026-12-31 14:52:43.205978645 -0500
++++ b/src/libbluray/bdj/java/org/videolan/media/content/BDHandler.java	2026-12-31 14:52:43.222316330 -0500
+@@ -201,10 +201,11 @@
+     /* the media time of a started player; it stands still while the start waits
+      * for its first picture, and until that picture's instant, and while the
+      * player is paused: an application that sets its rate to 1 then is ahead
+-     * of the film, which follows a moment later */
++     * of the film, which follows a moment later. After a seek it stands until
++     * the player tells what it shows */
+     private long startedNanoseconds() {
+         long now = getTimeBase().getNanoseconds();
+-        if (startPending || playerPaused || now < baseTime)
++        if (startPending || playerPaused || seekPending || now < baseTime)
+             return baseMediaTime;
+         return baseMediaTime + (now - baseTime);
+     }
+@@ -253,6 +254,7 @@
+         baseMediaTime = now.getNanoseconds();
+         appPauseTime = 0;
+         pauseLate = 0;
++        seekPending = Libbluray.presentationInfo(4) != 0;
+         /* a start waiting for its first picture keeps its clock stopped */
+         if (!startPending)
+             baseTime = getTimeBase().getNanoseconds();
+@@ -394,6 +396,18 @@
+         logger.info("start " + pendingGen + " waits for its first picture");
+     }
+ 
++    /* a presentation instant (CLOCK_MONOTONIC ns, 0 = now) on the time base: in
++     * disc time (phase 5) it is converted by the disc clock, so a freeze
++     * between it and now is not counted */
++    private long timeBaseAt(long ns) {
++        long base = getTimeBase().getNanoseconds();
++        if (ns == 0)
++            return base;
++        if (DiscTime.isOff())
++            return base - (System.nanoTime() - ns);
++        return base - (Libbluray.discTimeNanos() - Libbluray.discTimeAt(ns));
++    }
++
+     private void resolvePendingStart(String how, boolean presented) {
+         long waited;
+         synchronized (this) {
+@@ -402,16 +416,7 @@
+             long startNs = 0;
+             if (presented && Libbluray.presentationInfo(2) == pendingGen)
+                 startNs = Libbluray.presentationInfo(3);
+-            baseTime = getTimeBase().getNanoseconds();
+-            if (startNs != 0) {
+-                /* the media clock starts at the presentation instant: in disc
+-                 * time (phase 5) that instant is converted by the disc clock,
+-                 * so a freeze between it and now is not counted */
+-                if (DiscTime.isOff())
+-                    baseTime -= System.nanoTime() - startNs;
+-                else
+-                    baseTime -= Libbluray.discTimeNanos() - Libbluray.discTimeAt(startNs);
+-            }
++            baseTime = timeBaseAt(startNs);
+             startPending = false;
+             waited = System.currentTimeMillis() - pendingSince;
+         }
+@@ -504,7 +509,28 @@
+         appPauseTime = 0;
+     }
+ 
++    /* the player tells what it shows after a seek, and when */
++    private void doSeekPresented(int gen) {
++        synchronized (this) {
++            /* a later seek has its own */
++            if (state != Started || (int)Libbluray.presentationInfo(5) != gen)
++                return;
++            long time = Libbluray.presentationInfo(6);
++            if (time >= 0)
++                baseMediaTime = new Time(time * TO_SECONDS).getNanoseconds();
++            baseTime = timeBaseAt(Libbluray.presentationInfo(7));
++            seekPending = false;
++            pauseLate = 0;
++            /* the application paused, the player not yet: what the film plays
++             * until then counts from here */
++            if (appPauseTime != 0)
++                appPauseTime = baseTime;
++            logger.info("seek " + gen + " presented: media time " + (baseMediaTime / 1000000L) + " ms");
++        }
++    }
++
+     private void resetPause() {
++        seekPending = false;
+         playerPaused = false;
+         appPauseTime = 0;
+         pauseLate = 0;
+@@ -884,6 +910,9 @@
+                 case Libbluray.BDJ_EVENT_SEEK:
+                     player.doSeekNotify(param2 * 2 /* 45kHz -> 90kHz */);
+                     break;
++                case Libbluray.BDJ_EVENT_SEEK_PRESENTED:
++                    player.doSeekPresented(param2);
++                    break;
+                 case Libbluray.BDJ_EVENT_RATE:
+                     float rate = (float)param2 / 90000.0f;
+                     if (rate < 0.0f) rate = -rate;
+@@ -906,6 +935,7 @@
+     private boolean playerPaused = false; /* from the player's rate 0 to its rate 1 */
+     private long appPauseTime = 0;        /* the application's rate 0 the player has not confirmed */
+     private long pauseLate = 0;           /* what the film played after it */
++    private boolean seekPending = false;  /* the player has yet to tell what a seek shows */
+     protected Control[] controls = null;
+     private BDJListeners listeners = new BDJListeners();
+     private BDJXletContext ownerContext;
+diff -ru a/src/libbluray/bluray.c b/src/libbluray/bluray.c
+--- a/src/libbluray/bluray.c	2026-12-31 14:52:43.184011097 -0500
++++ b/src/libbluray/bluray.c	2026-12-31 14:52:43.221536394 -0500
+@@ -207,6 +207,12 @@
+     uint32_t        bdj_presented_gen;
+     int64_t         bdj_presented_start_ns; /* CLOCK_MONOTONIC ns of the first picture, 0 = at delivery */
+     int64_t         bdj_release_start_ns;   /* start instant passed with the current release */
++    /* the media time after a seek (bd_bdj_seek_presented()) */
++    uint8_t         bdj_seek_pending;
++    uint32_t        bdj_seek_gen;
++    uint32_t        bdj_seek_clip;          /* clip the seek landed in */
++    int64_t         bdj_seek_title_time;    /* what the player shows, 1/90000 s, -1 = not known */
++    int64_t         bdj_seek_ns;            /* and when, CLOCK_MONOTONIC ns, 0 = at delivery */
+     /* the reader is opening the next clip of the playlist it plays: the
+      * PLAYITEM this posts is at that clip's first picture */
+     uint8_t         bdj_pt_reader_clip;
+@@ -2137,6 +2143,12 @@
+             media_time = clip->in_time;
+         }
+         media_time = media_time - clip->in_time + clip->title_time;
++        if (bd->bdj_defer_start && _bdj_pt_active(bd) && bd->title) {
++            if (++bd->bdj_seek_gen == 0)
++                bd->bdj_seek_gen = 1;
++            bd->bdj_seek_clip    = clip->ref;
++            bd->bdj_seek_pending = 1;
++        }
+         _queue_event(bd, BD_EVENT_SEEK, media_time);
+         _bdj_event(bd, BDJ_EVENT_SEEK, media_time);
+ 
+@@ -2944,6 +2956,7 @@
+     bd->bdj_pt_presented_valid = 0;
+     bd->bdj_pt_playitem_valid = 0;
+     bd->bdj_pt_chapter_valid = 0;
++    bd->bdj_seek_pending = 0;
+ 
+     if (bd->graphics_controller) {
+         gc_run(bd->graphics_controller, GC_CTRL_RESET, 0, NULL);
+@@ -4621,6 +4634,50 @@
+     bd_mutex_unlock(&bd->mutex);
+ }
+ 
++uint32_t bd_bdj_seek_pending(BLURAY *bd)
++{
++    uint32_t gen;
++    bd_mutex_lock(&bd->mutex);
++    gen = bd->bdj_seek_pending && bd->title_type == title_bdj ? bd->bdj_seek_gen : 0;
++    bd_mutex_unlock(&bd->mutex);
++    return gen;
++}
++
++void bd_bdj_seek_presented(BLURAY *bd, uint32_t seek_gen, int64_t title_pos,
++                           int64_t pts, int64_t at_ns)
++{
++    bd_mutex_lock(&bd->mutex);
++    if (bd->bdj_seek_pending && seek_gen == bd->bdj_seek_gen && bd->title &&
++        bd->bdj_seek_clip < bd->title->clip_list.count) {
++        int64_t time = -1;
++        if (pts != BD_BDJ_NO_PTS) {
++            /* the clip holding title_pos, not one before the landing's: the EL
++             * recovery reads from ahead of the clip it lands in */
++            const NAV_CLIP *clip = &bd->title->clip_list.clip[bd->bdj_seek_clip];
++            unsigned i;
++            for (i = bd->bdj_seek_clip + 1; i < bd->title->clip_list.count; i++) {
++                if (title_pos < (int64_t)bd->title->clip_list.clip[i].title_pkt * 192)
++                    break;
++                clip = &bd->title->clip_list.clip[i];
++            }
++            /* stream times are 33 bits */
++            time = (int64_t)(((uint64_t)pts - (uint64_t)clip->in_time * 2) & 0x1ffffffffULL);
++            if (time >> 32)
++                time -= (int64_t)1 << 33;
++            time += (int64_t)clip->title_time * 2;
++            if (time < 0)
++                time = 0;
++        }
++        bd->bdj_seek_pending    = 0;
++        bd->bdj_seek_title_time = time;
++        bd->bdj_seek_ns         = at_ns;
++        BD_DEBUG(DBG_BLURAY, "BD-J seek %u presented at title time %" PRId64 "\n", seek_gen, time);
++        if (bd->bdjava != NULL)
++            bdj_process_event(bd->bdjava, BDJ_EVENT_SEEK_PRESENTED, seek_gen);
++    }
++    bd_mutex_unlock(&bd->mutex);
++}
++
+ int64_t bdpriv_bdj_presentation_info(BLURAY *bd, int which)
+ {
+     int64_t v = 0;
+@@ -4630,6 +4687,10 @@
+         case 1: v = (int64_t)bd->bdj_start_title_time; break;
+         case 2: v = bd->bdj_presented_gen; break;
+         case 3: v = bd->bdj_presented_start_ns; break;
++        case 4: v = bd->bdj_seek_pending; break;
++        case 5: v = bd->bdj_seek_gen; break;
++        case 6: v = bd->bdj_seek_title_time; break;
++        case 7: v = bd->bdj_seek_ns; break;
+         default: break;
+     }
+     bd_mutex_unlock(&bd->mutex);
+diff -ru a/src/libbluray/bluray.h b/src/libbluray/bluray.h
+--- a/src/libbluray/bluray.h	2026-12-31 14:52:43.188592253 -0500
++++ b/src/libbluray/bluray.h	2026-12-31 14:52:43.220962666 -0500
+@@ -1257,6 +1257,31 @@
+ BD_PUBLIC unsigned bd_bdj_entry_times(BLURAY *bd, uint32_t after_seq, uint32_t upto_seq,
+                                       BD_BDJ_ENTRY_TIME *entries, unsigned n);
+ 
++/*
++ * The media time after a seek (requires the deferred start).
++ *
++ * A seek lands on an entry point; its first picture comes later, and may be
++ * another one (an accurate seek). The application's media clock stands at the
++ * landing point until the player tells what it shows, and when.
++ */
++#define BD_BDJ_SEEK_PRESENTED 1
++
++#define BD_BDJ_NO_PTS INT64_MIN
++
++/**
++ *  Generation of the seek the media clock waits for, 0 = none.
++ */
++BD_PUBLIC uint32_t bd_bdj_seek_pending(BLURAY *bd);
++
++/**
++ *  Seek seek_gen is presented: the stream time pts (90 kHz, of the clip at
++ *  title byte title_pos) is shown at at_ns (CLOCK_MONOTONIC, 0 = now).
++ *  BD_BDJ_NO_PTS: not known, the media clock runs from the landing point.
++ *  A seek since then voids it.
++ */
++BD_PUBLIC void     bd_bdj_seek_presented(BLURAY *bd, uint32_t seek_gen, int64_t title_pos,
++                                         int64_t pts, int64_t at_ns);
++
+ /**
+  *
+  *  Set current playback rate.
