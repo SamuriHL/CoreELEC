@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: SamuriHL <samurihl@msn.com>
+Date: Fri, 1 Jan 2027 18:40:00 -0500
+Subject: [PATCH] h264_mvc: allow for a stream offset that is up to 256 bytes
+ low
+
+The ucode now and then reports a picture's stream offset up to 256 bytes
+before the picture. The pts lookup then takes the record of the picture
+before it in the stream. With a B picture pyramid that record is not used
+yet, and two neighbouring pictures swap their pts.
+
+Look up the record 256 bytes further on. The player keeps every picture
+larger than that.
+---
+ drivers/frame_provider/decoder/h264_mvc/vh264_mvc.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+--- a/drivers/frame_provider/decoder/h264_mvc/vh264_mvc.c
++++ b/drivers/frame_provider/decoder/h264_mvc/vh264_mvc.c
+@@ -1176,9 +1176,12 @@
+ 					pr_info
+ 					("error case, invalid stream offset\n");
+ 				}
++				/* the reported offset can be up to 256 bytes before
++				 * the picture, in the one before it
++				 */
+ 				if (pts_lookup_offset_us64
+ 					(PTS_TYPE_VIDEO,
+-					 vfpool_idx[slot].stream_offset, &pts,
++					 vfpool_idx[slot].stream_offset + 256, &pts,
+ 					 &frame_size,
+ 					 0x10000, &pts_us64) == 0)
+ 					pts_valid = 1;
+-- 
+2.43.0

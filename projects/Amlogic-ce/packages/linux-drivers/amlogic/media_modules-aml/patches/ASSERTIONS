@@ -128,3 +128,5 @@ drivers/frame_provider/decoder/h265/vh265.c:hevc->dv_key_start_open = true;:1
 drivers/frame_provider/decoder/h265/vh265.c:pic->POC == hevc->m_pocRandomAccess:2
 # 0025: parameter sets in a chunk of their own (S6, S7)
 drivers/frame_provider/decoder/h265/vh265.c:if (!hevc->decode_idx) // for frame_mode csd and I are divided on S7/S6:1
+# 0026: MVC: the reported stream offset can be up to 256 bytes low (the player pads pictures to 1024 bytes)
+drivers/frame_provider/decoder/h264_mvc/vh264_mvc.c:vfpool_idx[slot].stream_offset + 256, &pts,:1
