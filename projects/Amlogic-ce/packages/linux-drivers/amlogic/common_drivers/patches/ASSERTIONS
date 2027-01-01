@@ -435,3 +435,5 @@ drivers/media/cec/hdmi_aocec_api.c:/* GPIOH_3 on G12A, G12B and SM1 */:1
 # 0071: the player-led correction, G12B and S6 only
 drivers/media/enhancement/amdolby_vision/amdv.c:(is_meson_g12b_cpu() || is_meson_s6_cpu()) &&:1
 drivers/media/enhancement/amdolby_vision/dv_source_transport.h:dv_pending_output = DV_OUT_LL;:1
+# 0073: a closed DV video leaves no wait behind
+drivers/media/enhancement/amdolby_vision/amdv.c:		clear_dolby_vision_wait();:1

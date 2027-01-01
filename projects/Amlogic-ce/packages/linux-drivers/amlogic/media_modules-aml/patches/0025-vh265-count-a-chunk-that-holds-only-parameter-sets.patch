@@ -1,0 +1,28 @@
+From 9c970b30a4879b824819c55f1e64778a7afc7025 Mon Sep 17 00:00:00 2001
+From: "xiaohang.cui" <xiaohang.cui@amlogic.com>
+Date: Mon, 28 Dec 2026 09:46:08 +0100
+Subject: [PATCH] vh265: fix decoder error when the parameter sets are a chunk
+ of their own
+
+On S6 and S7 the ucode restores the saved parameter sets when it decodes
+the second chunk. The chunk with only VPS, SPS and PPS was not counted,
+so the first picture after it could not be decoded.
+---
+ drivers/frame_provider/decoder/h265/vh265.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/frame_provider/decoder/h265/vh265.c b/drivers/frame_provider/decoder/h265/vh265.c
+index 67760fb69..ed9d341d0 100644
+--- a/drivers/frame_provider/decoder/h265/vh265.c
++++ b/drivers/frame_provider/decoder/h265/vh265.c
+@@ -11794,6 +11794,10 @@ static irqreturn_t vh265_isr_thread_fn(int irq, void *data)
+ 				 * determine whether the DV stream is a dual layer stream
+ 				 */
+ 				bool dv_duallayer = READ_VREG(HEVC_ASSIST_SCRATCH_4) & 0x1;
++
++				if (!hevc->decode_idx) // for frame_mode csd and I are divided on S7/S6
++					hevc->decode_idx++;
++
+ 				if ((!hevc->discard_dv_data) && (!hevc->dv_duallayer)
+ 					&& (dv_duallayer)) {
+ 					hevc->dv_duallayer = true;
